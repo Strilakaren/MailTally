@@ -635,7 +635,7 @@ local function AcceptTakeAmount(popup, data)
 end
 
 StaticPopupDialogs["MAILTALLY_TAKE_AMOUNT"] = {
-  text = "Take how many %s?\n|cff999999Stacks can't be split: you get the closest amount.|r",
+  text = "Take how many %s?\n|cff999999Stacks can't be split: you may get a few more.|r",
   button1 = ACCEPT or "Accept",
   button2 = CANCEL or "Cancel",
   hasEditBox = true,
@@ -720,7 +720,7 @@ local function GetRow(i)
       GameTooltip:AddLine("Take all")
       GameTooltip:AddLine("Takes every stack of this item from all letters", 1, 1, 1)
       GameTooltip:AddLine("in the open mailbox.", 1, 1, 1)
-      GameTooltip:AddLine("Right-click: take a specific amount.", 0.4, 1, 0.4)
+      GameTooltip:AddLine("Right-click: take at least a set amount.", 0.4, 1, 0.4)
     end
     GameTooltip:AddLine("COD mail is skipped.", 0.7, 0.7, 0.7)
     GameTooltip:Show()
@@ -1178,7 +1178,7 @@ local WELCOME_TEXT = table.concat({
   "that item from all letters. Choose a |cffffffffType|r (e.g. Herbs) and click",
   "|cffffffffTake all Herbs|r to take every item of that type. Use",
   "|cffffffffCollect gold|r next to the mailbox for all the gold.",
-  "Right-click |cffffffffTake|r to take a set amount, e.g. 200 Runecloth.",
+  "Right-click |cffffffffTake|r to take at least a set amount, e.g. 200 Runecloth.",
   "COD mail is always skipped.",
   " ",
   "|cffffd100Sales tab|r – gold from auctions you sold, today, this week and",

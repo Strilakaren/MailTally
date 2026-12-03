@@ -24,8 +24,8 @@ warned before mail is deleted.
   or TradeSkillMaster if installed, otherwise vendor prices.
 - **Take all / Collect gold** – at a mailbox, take every stack of one item, every item
   of a type (e.g. all herbs for an alchemist or a herb bank), or all the gold.
-  Right-click Take to take a set amount (e.g. 200 Runecloth): since mail stacks
-  can't be split, it picks the stacks that get closest to the number.
+  Right-click Take to take at least a set amount (e.g. 200 Runecloth): since mail
+  stacks can't be split, it picks the stacks that go over by as little as possible.
   COD mail is always skipped.
 - **Expiry warnings** – split by what actually happens when mail expires:
   **red** = already returned once and will be **deleted**, **orange** = will be sent

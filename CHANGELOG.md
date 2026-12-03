@@ -3,7 +3,8 @@
 ## 1.1.0
 
 - Take a set amount: right-click Take on an item and enter a number (e.g. 200
-  Runecloth). Picks the combination of stacks closest to it.
+  Runecloth). Never takes less: picks the stacks that go over by as little as
+  possible, since the amount is usually needed for a craft or a split.
 - The minimap badge now updates as soon as the Warn slider is moved.
 
 ## 1.0.0 – first release

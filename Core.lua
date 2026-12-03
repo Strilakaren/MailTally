@@ -333,8 +333,9 @@ function ns.TakeAll(key, name)
   StartTake(function(itemID, itemName) return (itemID or itemName) == key end, name)
 end
 
--- Pick which stack sizes to take so the sum is as close to target as
--- possible (subset sum). Ties go to the sum at or below the target.
+-- Pick which stack sizes to take: the smallest sum that is at least the
+-- target (subset sum). Never less, since the amount is usually needed for a
+-- craft or a split. Only called when the stacks add up to more than target.
 -- Returns a table { [stackSize] = howMany } and the sum it adds up to.
 local function PickStacks(counts, target)
   local cap = target
@@ -346,12 +347,11 @@ local function PickStacks(counts, target)
       if via[s] == nil and via[s - c] ~= nil then via[s] = k end
     end
   end
+  -- cap = target + largest stack is enough: the smallest sum >= target
+  -- minus any one of its stacks is below target.
   local best
-  for s = 1, cap do
-    if via[s] ~= nil then
-      local d, bd = math.abs(s - target), best and math.abs(best - target)
-      if not best or d < bd or (d == bd and s <= target) then best = s end
-    end
+  for s = target, cap do
+    if via[s] ~= nil then best = s; break end
   end
   local need, s = {}, best or 0
   while s > 0 do
@@ -362,8 +362,8 @@ local function PickStacks(counts, target)
   return need, best or 0
 end
 
--- Take about `target` of one item: the stack combination closest to it.
--- Mail stacks cannot be split, so the result may be a little over or under.
+-- Take at least `target` of one item, as little over as possible.
+-- Mail stacks cannot be split, so the result may be a little over.
 function ns.TakeAmount(key, name, target)
   target = math.floor(tonumber(target) or 0)
   if not key or target < 1 or not mailOpen or take then return end
