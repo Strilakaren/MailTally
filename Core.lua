@@ -246,7 +246,8 @@ end
 -- Mail with cash on delivery (COD) is skipped so nothing is paid by accident.
 ---------------------------------------------------------------------------
 local PREFIX = "|cffffd100MailTally:|r "
--- While running: { match = fn(itemID, name) or nil for gold, label, taken, waiting }
+-- While running: { match = fn(itemID, name, count) or nil for gold, label,
+-- taken, waiting, and for "take an amount": amount, onTake }
 local take
 
 function ns.IsMailOpen() return mailOpen end
@@ -270,8 +271,8 @@ local function FindNext(match)
       if match then
         if itemCount and itemCount > 0 then
           for j = 1, MAX_RECEIVE do
-            local name, itemID = GetInboxItem(i, j)
-            if name and match(itemID, name) then return i, j end
+            local name, itemID, _, count = GetInboxItem(i, j)
+            if name and match(itemID, name, count or 1) then return i, j end
           end
         end
       elseif (money or 0) > 0 then
@@ -292,6 +293,10 @@ local function TakeStep()
   if not mailOpen then return StopTake("stopped – the mailbox was closed.") end
   local i, j = FindNext(take.match)
   if not i then
+    if take.amount then
+      return StopTake(string.format("took %d of %s (asked for %d).",
+        take.amount.got, take.label, take.amount.target))
+    end
     if take.match then
       return StopTake(string.format("took %d stack(s) of %s.", take.taken, take.label))
     end
@@ -300,6 +305,7 @@ local function TakeStep()
   if j and FreeBagSlots() == 0 then return StopTake("stopped – your bags are full.") end
   take.waiting = true
   take.taken = take.taken + 1
+  if take.onTake then take.onTake(i, j) end
   if j then TakeInboxItem(i, j) else TakeInboxMoney(i) end
   -- Fallback in case the server never sends an inbox update.
   local token = take.taken
@@ -311,9 +317,12 @@ local function TakeStep()
   end)
 end
 
-local function StartTake(match, label)
+-- extra: optional fields for the take, e.g. amount and onTake(i, j), which
+-- runs just before each attachment is taken.
+local function StartTake(match, label, extra)
   if not mailOpen or take then return end
   take = { match = match, label = label or "?", taken = 0 }
+  for k, v in pairs(extra or {}) do take[k] = v end
   ns.Changed()
   TakeStep()
 end
@@ -322,6 +331,70 @@ end
 function ns.TakeAll(key, name)
   if not key then return end
   StartTake(function(itemID, itemName) return (itemID or itemName) == key end, name)
+end
+
+-- Pick which stack sizes to take so the sum is as close to target as
+-- possible (subset sum). Ties go to the sum at or below the target.
+-- Returns a table { [stackSize] = howMany } and the sum it adds up to.
+local function PickStacks(counts, target)
+  local cap = target
+  for _, c in ipairs(counts) do cap = math.max(cap, target + c) end
+  -- via[s] = index of the stack that first reached sum s (0 = start).
+  local via = { [0] = 0 }
+  for k, c in ipairs(counts) do
+    for s = cap, c, -1 do
+      if via[s] == nil and via[s - c] ~= nil then via[s] = k end
+    end
+  end
+  local best
+  for s = 1, cap do
+    if via[s] ~= nil then
+      local d, bd = math.abs(s - target), best and math.abs(best - target)
+      if not best or d < bd or (d == bd and s <= target) then best = s end
+    end
+  end
+  local need, s = {}, best or 0
+  while s > 0 do
+    local c = counts[via[s]]
+    need[c] = (need[c] or 0) + 1
+    s = s - c
+  end
+  return need, best or 0
+end
+
+-- Take about `target` of one item: the stack combination closest to it.
+-- Mail stacks cannot be split, so the result may be a little over or under.
+function ns.TakeAmount(key, name, target)
+  target = math.floor(tonumber(target) or 0)
+  if not key or target < 1 or not mailOpen or take then return end
+  local counts, total = {}, 0
+  for i = 1, (GetInboxNumItems()) do
+    local _, _, _, _, _, cod = GetInboxHeaderInfo(i)
+    if (cod or 0) == 0 then
+      for j = 1, MAX_RECEIVE do
+        local itemName, itemID, _, count = GetInboxItem(i, j)
+        if itemName and (itemID or itemName) == key then
+          counts[#counts + 1] = count or 1
+          total = total + (count or 1)
+        end
+      end
+    end
+  end
+  if #counts == 0 then return end
+  -- need = nil means "everything" (there is not more than asked for).
+  local need = total > target and PickStacks(counts, target) or nil
+  local amount = { target = target, got = 0 }
+  StartTake(function(itemID, itemName, count)
+    return (itemID or itemName) == key and (not need or (need[count] or 0) > 0)
+  end, name, {
+    amount = amount,
+    onTake = function(i, j)
+      local _, _, _, count = GetInboxItem(i, j)
+      count = count or 1
+      amount.got = amount.got + count
+      if need then need[count] = (need[count] or 1) - 1 end
+    end,
+  })
 end
 
 -- Take every stack the test accepts, e.g. all items of a category.

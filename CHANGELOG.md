@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.1.0
+
+- Take a set amount: right-click Take on an item and enter a number (e.g. 200
+  Runecloth). Picks the combination of stacks closest to it.
+- The minimap badge now updates as soon as the Warn slider is moved.
+
 ## 1.0.0 – first release
 
 - Account-wide record of every character's mailbox, updated when you open a mailbox.

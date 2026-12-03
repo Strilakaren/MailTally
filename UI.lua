@@ -623,6 +623,48 @@ local function RowEnter(self)
 end
 
 -- Rows are created on demand and reused between refreshes.
+-- "Take how many?" dialog for right-click on a Take button.
+local function PopupEditBox(popup)
+  return popup.editBox or popup.EditBox or (popup.GetEditBox and popup:GetEditBox())
+end
+
+local function AcceptTakeAmount(popup, data)
+  local box = PopupEditBox(popup)
+  local n = box and tonumber(box:GetText())
+  if data and n and n >= 1 then ns.TakeAmount(data.key, data.name, n) end
+end
+
+StaticPopupDialogs["MAILTALLY_TAKE_AMOUNT"] = {
+  text = "Take how many %s?\n|cff999999Stacks can't be split: you get the closest amount.|r",
+  button1 = ACCEPT or "Accept",
+  button2 = CANCEL or "Cancel",
+  hasEditBox = true,
+  maxLetters = 6,
+  OnShow = function(self)
+    local box = PopupEditBox(self)
+    if box then
+      box:SetNumeric(true)
+      box:SetText("")
+      box:SetFocus()
+    end
+  end,
+  OnAccept = AcceptTakeAmount,
+  EditBoxOnEnterPressed = function(self, data)
+    local popup = self:GetParent()
+    AcceptTakeAmount(popup, data or popup.data)
+    popup:Hide()
+  end,
+  EditBoxOnEscapePressed = function(self) self:GetParent():Hide() end,
+  timeout = 0,
+  whileDead = true,
+  hideOnEscape = true,
+  preferredIndex = 3,
+}
+
+local function AskTakeAmount(key, name)
+  StaticPopup_Show("MAILTALLY_TAKE_AMOUNT", name or "?", nil, { key = key, name = name })
+end
+
 local function GetRow(i)
   local r = rows[i]
   if r then return r end
@@ -660,10 +702,12 @@ local function GetRow(i)
   r.take:SetText("Take")
   r.take:SetNormalFontObject("GameFontNormalSmall")
   r.take:SetHighlightFontObject("GameFontHighlightSmall")
-  r.take:SetScript("OnClick", function(self)
+  r.take:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+  r.take:SetScript("OnClick", function(self, button)
     local d = self:GetParent().data
     if not d then return end
     if d.takeGold then ns.TakeGold()
+    elseif d.takeKey and button == "RightButton" then AskTakeAmount(d.takeKey, d.takeName)
     elseif d.takeKey then ns.TakeAll(d.takeKey, d.takeName) end
   end)
   r.take:SetScript("OnEnter", function(self)
@@ -676,6 +720,7 @@ local function GetRow(i)
       GameTooltip:AddLine("Take all")
       GameTooltip:AddLine("Takes every stack of this item from all letters", 1, 1, 1)
       GameTooltip:AddLine("in the open mailbox.", 1, 1, 1)
+      GameTooltip:AddLine("Right-click: take a specific amount.", 0.4, 1, 0.4)
     end
     GameTooltip:AddLine("COD mail is skipped.", 0.7, 0.7, 0.7)
     GameTooltip:Show()
@@ -892,6 +937,7 @@ local function CreateMainFrame()
     if value ~= ns.WarnDays() then
       MailTallyDB.ui.warnDays = value
       ns.Refresh()
+      ns.UpdateBadge()
     end
   end)
   slider:SetScript("OnMouseWheel", function(self, delta)
@@ -1132,6 +1178,7 @@ local WELCOME_TEXT = table.concat({
   "that item from all letters. Choose a |cffffffffType|r (e.g. Herbs) and click",
   "|cffffffffTake all Herbs|r to take every item of that type. Use",
   "|cffffffffCollect gold|r next to the mailbox for all the gold.",
+  "Right-click |cffffffffTake|r to take a set amount, e.g. 200 Runecloth.",
   "COD mail is always skipped.",
   " ",
   "|cffffd100Sales tab|r – gold from auctions you sold, today, this week and",
