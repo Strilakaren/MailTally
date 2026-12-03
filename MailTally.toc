@@ -1,0 +1,11 @@
+## Interface: 16001
+## Title: MailTally
+## Notes: Overview of mail and items in the mailbox across all your characters.
+## Author: Strilakaren
+## Version: 1.0.0
+## SavedVariables: MailTallyDB
+## OptionalDeps: Auctionator, TradeSkillMaster
+## IconTexture: Interface\Icons\INV_Letter_15
+
+Core.lua
+UI.lua

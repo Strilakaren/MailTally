@@ -1,0 +1,6 @@
+package-as: MailTally
+
+ignore:
+  - media
+  - .github
+  - .gitignore

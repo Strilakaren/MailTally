@@ -1,0 +1,26 @@
+# Builds MailTally-<version>.zip and attaches it to a GitHub release whenever a
+# version tag (e.g. v1.1.0) is pushed. If a CF_API_KEY secret is set and the TOC
+# has "## X-Curse-Project-ID", the packager also uploads the file to CurseForge.
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Package and release
+        uses: BigWigsMods/packager@v2
+        env:
+          GITHUB_OAUTH: ${{ secrets.GITHUB_TOKEN }}
+          CF_API_KEY: ${{ secrets.CF_API_KEY }}

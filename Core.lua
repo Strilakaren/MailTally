@@ -1,0 +1,495 @@
+-- MailTally: Core.lua
+-- Reads the inbox while you stand at a mailbox, stores what was there (per
+-- character), and logs mail you send and items you take out. Everything is
+-- saved in MailTallyDB, which is shared by all characters on the account.
+
+local ADDON, ns = ...
+
+local DAY         = 86400
+local MAX_RECEIVE = ATTACHMENTS_MAX_RECEIVE or 16
+local MAX_SEND    = ATTACHMENTS_MAX_SEND or 12
+local LOG_MAX     = 2000
+local MAIL_DAYS   = 30   -- mail sent to your own characters normally lasts 30 days
+
+ns.DAY = DAY
+
+---------------------------------------------------------------------------
+-- Helpers
+---------------------------------------------------------------------------
+local function Realm()
+  return (GetNormalizedRealmName and GetNormalizedRealmName())
+      or (GetRealmName() or ""):gsub("[%s%-]", "")
+end
+
+local function MyKey()
+  return (UnitName("player")) .. "-" .. Realm()
+end
+
+-- Text written by other players (sender names, subjects) is shown as plain
+-- text: "|" starts a formatting code in WoW, so it is doubled to "||".
+-- That way nobody can send a letter whose subject fakes colors, links or
+-- icons in MailTally's window.
+local function Plain(s)
+  return (tostring(s or ""):gsub("|", "||"))
+end
+
+-- Find a stored character from what was typed in the "To" field.
+-- "Name" means same realm, "Name-Realm" is used as given.
+function ns.FindChar(recipient)
+  if not recipient or recipient == "" then return nil end
+  recipient = recipient:gsub("^%s+", ""):gsub("%s+$", "")
+  if not recipient:find("-", 1, true) then
+    recipient = recipient .. "-" .. Realm()
+  end
+  local want = recipient:gsub("%s", ""):lower()
+  for key, c in pairs(MailTallyDB.chars) do
+    if key:lower() == want then return c, key end
+  end
+  -- Forever shows full names like "Bente Blå" while UnitName gives "Bente":
+  -- fall back to matching on the first word only.
+  local first = recipient:match("^(%S+)%s")
+  if first then return ns.FindChar(first) end
+end
+
+function ns.Me()
+  local db = MailTallyDB
+  local key = MyKey()
+  local c = db.chars[key]
+  if not c then
+    c = { mails = {}, incoming = {} }
+    db.chars[key] = c
+  end
+  c.name  = UnitName("player")
+  c.realm = GetRealmName()
+  c.class = select(2, UnitClass("player"))
+  c.key   = key
+  return c
+end
+
+local function AddLog(e)
+  local log = MailTallyDB.log
+  e.t = e.t or time()
+  table.insert(log, e)
+  while #log > LOG_MAX do table.remove(log, 1) end
+end
+
+-- Prevents logging the same take twice (e.g. when "open all" retries
+-- before the server has answered).
+local recent = {}
+local function Seen(key)
+  local now = GetTime()
+  for k, t in pairs(recent) do
+    if now - t > 5 then recent[k] = nil end
+  end
+  if recent[key] then return true end
+  recent[key] = now
+end
+
+---------------------------------------------------------------------------
+-- Inbox scanning
+---------------------------------------------------------------------------
+local mailOpen = false
+local scanQueued = false
+
+local function ScanInbox()
+  scanQueued = false
+  if not mailOpen then return end
+
+  local c = ns.Me()
+  local num, total = GetInboxNumItems()
+  local now = time()
+  local mails = {}
+
+  for i = 1, num do
+    local _, _, sender, subject, money, cod, daysLeft, itemCount, _, wasReturned =
+      GetInboxHeaderInfo(i)
+    local m = {
+      sender   = sender and Plain(sender) or "?",
+      subject  = Plain(subject),
+      money    = money or 0,
+      cod      = cod or 0,
+      expires  = now + math.floor((daysLeft or 0) * DAY),
+      returned = wasReturned and true or nil,
+      items    = {},
+    }
+    if itemCount and itemCount > 0 then
+      for j = 1, MAX_RECEIVE do
+        local name, itemID, icon, count, quality = GetInboxItem(i, j)
+        if name then
+          table.insert(m.items, {
+            link = GetInboxItemLink(i, j), name = name, id = itemID,
+            icon = icon, count = count or 1, quality = quality,
+          })
+        end
+      end
+    end
+    table.insert(mails, m)
+  end
+
+  c.mails     = mails
+  c.mailCount = num
+  c.mailTotal = total or num
+  c.lastScan  = now
+  c.incoming  = {}   -- we now see the mailbox itself, so "in transit" mail is included
+  ns.Changed()
+end
+
+-- The mailbox fires many updates in a row; wait a moment and scan once.
+local function QueueScan()
+  if scanQueued then return end
+  scanQueued = true
+  C_Timer.After(0.5, ScanInbox)
+end
+
+---------------------------------------------------------------------------
+-- Logging items taken
+---------------------------------------------------------------------------
+local function LogTake(i, j)
+  local _, _, sender = GetInboxHeaderInfo(i)
+  local name, itemID, icon, count = GetInboxItem(i, j)
+  if not name then return end
+  local link = GetInboxItemLink(i, j)
+  if Seen(table.concat({ "item", i, j, sender or "", link or name, count or 1 }, "|")) then return end
+  AddLog({
+    kind = "in", from = Plain(sender), to = ns.Me().name,
+    link = link, name = name, id = itemID, icon = icon, count = count or 1,
+  })
+end
+
+-- Is letter i the gold from an auction you sold? Returns item name, buyer
+-- and quantity if so. Uses the game's invoice data; falls back to the
+-- English subject "Auction successful: <item>".
+local function SaleInfo(i)
+  if GetInboxInvoiceInfo then
+    -- Returns: invoiceType, itemName, playerName, bid, buyout, deposit,
+    -- consignment, moneyDelay, etaHour, etaMin, count, ...
+    local invoiceType, itemName, buyer, _, _, _, _, _, _, _, count = GetInboxInvoiceInfo(i)
+    if invoiceType == "seller" and itemName then
+      count = tonumber(count)
+      if not count or count < 1 then count = 1 end
+      return itemName, buyer, count
+    end
+  end
+  local _, _, _, subject = GetInboxHeaderInfo(i)
+  local item = subject and subject:match("^Auction successful: (.+)$")
+  if item then return item, nil, 1 end
+end
+
+local function LogTakeMoney(i)
+  local _, _, sender, _, money = GetInboxHeaderInfo(i)
+  if not money or money <= 0 then return end
+  if Seen(table.concat({ "money", i, sender or "", money }, "|")) then return end
+  local itemName, buyer, count = SaleInfo(i)
+  if itemName then
+    AddLog({ kind = "sale", from = buyer and Plain(buyer), to = ns.Me().name,
+             name = Plain(itemName), count = count, money = money })
+  else
+    AddLog({ kind = "in", from = Plain(sender), to = ns.Me().name, money = money })
+  end
+end
+
+---------------------------------------------------------------------------
+-- Logging sent mail
+---------------------------------------------------------------------------
+local pending
+
+local function CaptureSend(recipient, subject)
+  local items = {}
+  for j = 1, MAX_SEND do
+    local name, itemID, icon, count, quality = GetSendMailItem(j)
+    if name then
+      table.insert(items, {
+        link = GetSendMailItemLink(j), name = name, id = itemID,
+        icon = icon, count = count or 1, quality = quality,
+      })
+    end
+  end
+  pending = {
+    to = recipient, subject = subject or "",
+    money = GetSendMailMoney() or 0,
+    items = items,
+  }
+end
+
+local function CommitSend()
+  local p = pending
+  pending = nil
+  if not p then return end
+  local me = ns.Me()
+  local target, targetKey = ns.FindChar(p.to)
+  local toName = target and target.name or p.to
+
+  for _, it in ipairs(p.items) do
+    AddLog({ kind = "out", from = me.name, to = toName,
+             link = it.link, name = it.name, id = it.id, icon = it.icon, count = it.count })
+  end
+  if p.money > 0 then
+    AddLog({ kind = "out", from = me.name, to = toName, money = p.money })
+  end
+
+  -- Sent to one of your own characters? Then record it as "in transit" on
+  -- the recipient until that character opens its mailbox.
+  if target and targetKey ~= me.key and (#p.items > 0 or p.money > 0) then
+    target.incoming = target.incoming or {}
+    table.insert(target.incoming, {
+      sender = me.name, subject = p.subject, money = p.money, cod = 0,
+      expires = time() + MAIL_DAYS * DAY, items = p.items, pending = true,
+    })
+  end
+  ns.Changed()
+end
+
+---------------------------------------------------------------------------
+-- Take from the open mailbox, across all letters: every stack matching a
+-- test (one item, or a whole category like Herbs), or all the gold.
+-- Takes one thing at a time and waits for the server before the next one.
+-- Mail with cash on delivery (COD) is skipped so nothing is paid by accident.
+---------------------------------------------------------------------------
+local PREFIX = "|cffffd100MailTally:|r "
+-- While running: { match = fn(itemID, name) or nil for gold, label, taken, waiting }
+local take
+
+function ns.IsMailOpen() return mailOpen end
+function ns.IsTaking() return take ~= nil end
+ns.MyKey = MyKey
+
+local function FreeBagSlots()
+  local numFree = (C_Container and C_Container.GetContainerNumFreeSlots) or GetContainerNumFreeSlots
+  if not numFree then return 99 end
+  local free = 0
+  for bag = 0, (NUM_BAG_SLOTS or 4) do free = free + (numFree(bag) or 0) end
+  return free
+end
+
+-- Next thing to take. With a match function: the next attachment it accepts
+-- (returns letter i and slot j). Without: the next letter with gold (i only).
+local function FindNext(match)
+  for i = 1, (GetInboxNumItems()) do
+    local _, _, _, _, money, cod, _, itemCount = GetInboxHeaderInfo(i)
+    if (cod or 0) == 0 then
+      if match then
+        if itemCount and itemCount > 0 then
+          for j = 1, MAX_RECEIVE do
+            local name, itemID = GetInboxItem(i, j)
+            if name and match(itemID, name) then return i, j end
+          end
+        end
+      elseif (money or 0) > 0 then
+        return i
+      end
+    end
+  end
+end
+
+local function StopTake(msg)
+  if take and msg then print(PREFIX .. msg) end
+  take = nil
+  ns.Changed()
+end
+
+local function TakeStep()
+  if not take then return end
+  if not mailOpen then return StopTake("stopped – the mailbox was closed.") end
+  local i, j = FindNext(take.match)
+  if not i then
+    if take.match then
+      return StopTake(string.format("took %d stack(s) of %s.", take.taken, take.label))
+    end
+    return StopTake(string.format("collected gold from %d letter(s).", take.taken))
+  end
+  if j and FreeBagSlots() == 0 then return StopTake("stopped – your bags are full.") end
+  take.waiting = true
+  take.taken = take.taken + 1
+  if j then TakeInboxItem(i, j) else TakeInboxMoney(i) end
+  -- Fallback in case the server never sends an inbox update.
+  local token = take.taken
+  C_Timer.After(2, function()
+    if take and take.waiting and take.taken == token then
+      take.waiting = false
+      TakeStep()
+    end
+  end)
+end
+
+local function StartTake(match, label)
+  if not mailOpen or take then return end
+  take = { match = match, label = label or "?", taken = 0 }
+  ns.Changed()
+  TakeStep()
+end
+
+-- Take every stack of one item (key = item ID, or name if there is no ID).
+function ns.TakeAll(key, name)
+  if not key then return end
+  StartTake(function(itemID, itemName) return (itemID or itemName) == key end, name)
+end
+
+-- Take every stack the test accepts, e.g. all items of a category.
+function ns.TakeMatching(match, label)
+  if match then StartTake(match, label) end
+end
+
+-- Collect the gold from every letter.
+function ns.TakeGold()
+  StartTake(nil, "gold")
+end
+
+-- True if the open mailbox has gold that can be collected (not COD).
+function ns.HasGoldToTake()
+  return mailOpen and FindNext(nil) ~= nil
+end
+
+---------------------------------------------------------------------------
+-- Letters with items or gold that expire soon
+---------------------------------------------------------------------------
+-- Returns one entry per character with letters expiring within `days`:
+--   { char, count, first,          -- all expiring letters, earliest expiry
+--     del, firstDel,               -- already-returned letters: DELETED on expiry
+--     ret, firstRet }              -- other letters: sent BACK to the sender
+function ns.ExpiringSoon(days)
+  local limit = time() + days * DAY
+  local out = {}
+  for _, c in ipairs(ns.SortedChars()) do
+    local e = { char = c, count = 0, del = 0, ret = 0 }
+    for _, m in ipairs(ns.AllMails(c)) do
+      local valuable = #(m.items or {}) > 0 or (m.money or 0) > 0
+      if valuable and m.expires and m.expires <= limit then
+        e.count = e.count + 1
+        if not e.first or m.expires < e.first then e.first = m.expires end
+        if m.returned then
+          e.del = e.del + 1
+          if not e.firstDel or m.expires < e.firstDel then e.firstDel = m.expires end
+        else
+          e.ret = e.ret + 1
+          if not e.firstRet or m.expires < e.firstRet then e.firstRet = m.expires end
+        end
+      end
+    end
+    if e.count > 0 then table.insert(out, e) end
+  end
+  return out
+end
+
+-- Days ahead to warn about; 0 turns the warning off.
+function ns.WarnDays()
+  local d = MailTallyDB.ui.warnDays
+  if d == nil then return 3 end
+  return d
+end
+
+---------------------------------------------------------------------------
+-- Events
+---------------------------------------------------------------------------
+local ev = CreateFrame("Frame")
+ev:RegisterEvent("ADDON_LOADED")
+ev:RegisterEvent("PLAYER_LOGIN")
+ev:RegisterEvent("MAIL_SHOW")
+ev:RegisterEvent("MAIL_CLOSED")
+ev:RegisterEvent("MAIL_INBOX_UPDATE")
+ev:RegisterEvent("MAIL_SEND_SUCCESS")
+ev:RegisterEvent("MAIL_FAILED")
+ev:RegisterEvent("UI_ERROR_MESSAGE")
+
+ev:SetScript("OnEvent", function(_, event, arg1, arg2)
+  if event == "ADDON_LOADED" and arg1 == ADDON then
+    MailTallyDB = MailTallyDB or {}
+    MailTallyDB.chars = MailTallyDB.chars or {}
+    MailTallyDB.log = MailTallyDB.log or {}
+    MailTallyDB.ui = MailTallyDB.ui or {}
+  elseif event == "PLAYER_LOGIN" then
+    ns.Me()
+    if hooksecurefunc then
+      if SendMail then hooksecurefunc("SendMail", CaptureSend) end
+      if TakeInboxItem then hooksecurefunc("TakeInboxItem", LogTake) end
+      if TakeInboxMoney then hooksecurefunc("TakeInboxMoney", LogTakeMoney) end
+      if AutoLootMailItem then
+        hooksecurefunc("AutoLootMailItem", function(i)
+          for j = 1, MAX_RECEIVE do LogTake(i, j) end
+          LogTakeMoney(i)
+        end)
+      end
+    end
+    if ns.InitUI then ns.InitUI() end
+  elseif event == "MAIL_SHOW" then
+    mailOpen = true
+    QueueScan()
+  elseif event == "MAIL_INBOX_UPDATE" then
+    QueueScan()
+    -- The server has answered the last take: continue with the next stack.
+    if take and take.waiting then
+      take.waiting = false
+      C_Timer.After(0.3, TakeStep)
+    end
+  elseif event == "MAIL_CLOSED" then
+    if mailOpen then ScanInbox() end
+    mailOpen = false
+    if take then StopTake("stopped – the mailbox was closed.") end
+    ns.Changed()   -- hide the Take buttons
+  elseif event == "MAIL_SEND_SUCCESS" then
+    CommitSend()
+  elseif event == "MAIL_FAILED" then
+    pending = nil
+  elseif event == "UI_ERROR_MESSAGE" then
+    -- e.g. "Inventory is full": stop a running take-all.
+    if take then StopTake("stopped – " .. tostring(arg2 or arg1)) end
+  end
+end)
+
+---------------------------------------------------------------------------
+-- Data for the window
+---------------------------------------------------------------------------
+-- All mail for a character: last scan + anything "in transit".
+function ns.AllMails(c)
+  local out = {}
+  for _, m in ipairs(c.mails or {}) do table.insert(out, m) end
+  for _, m in ipairs(c.incoming or {}) do table.insert(out, m) end
+  return out
+end
+
+-- Characters sorted: yourself first, then alphabetically.
+function ns.SortedChars()
+  local me = MyKey()
+  local list = {}
+  for key, c in pairs(MailTallyDB.chars) do
+    c.key = key
+    table.insert(list, c)
+  end
+  table.sort(list, function(a, b)
+    if a.key == me then return true end
+    if b.key == me then return false end
+    return a.key < b.key
+  end)
+  return list
+end
+
+-- Index: item ID -> { [character name] = count }, used in tooltips.
+local index
+function ns.ItemIndex()
+  if index then return index end
+  index = {}
+  for _, c in ipairs(ns.SortedChars()) do
+    for _, m in ipairs(ns.AllMails(c)) do
+      for _, it in ipairs(m.items or {}) do
+        if it.id then
+          index[it.id] = index[it.id] or {}
+          index[it.id][c.name] = (index[it.id][c.name] or 0) + (it.count or 1)
+        end
+      end
+    end
+  end
+  return index
+end
+
+function ns.Changed()
+  index = nil
+  if ns.Refresh then ns.Refresh() end
+  if ns.UpdateBadge then ns.UpdateBadge() end
+end
+
+function ns.DeleteChar(name)
+  local c, key = ns.FindChar(name)
+  if not c then return false end
+  MailTallyDB.chars[key] = nil
+  ns.Changed()
+  return true
+end

@@ -1,0 +1,15 @@
+# Changelog
+
+## 1.0.0 – first release
+
+- Account-wide record of every character's mailbox, updated when you open a mailbox.
+- Tabs: All items, By character (grouped or per slot), Sales and Log.
+- Search, item type filter and totals across characters.
+- Auction prices (Auctionator / TSM) and vendor prices.
+- Take all for one item or a whole item type, and Collect gold. COD mail is skipped.
+- Expiry warnings split into deleted and returned mail, in the window, in chat and on
+  the minimap button; threshold slider 0–30 days.
+- Auction sales income: today, 7 days, 30 days and per item.
+- "In transit" tracking for mail sent to your own characters.
+- Item tooltips show which characters have the item in mail.
+- Tips window on first load.
