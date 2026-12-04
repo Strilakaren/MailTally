@@ -17,6 +17,7 @@ warned before mail is deleted.
 - **By character** – each character's mailbox and when it was last checked. Group by
   item type (one row per item with total, letter count and earliest expiry) or show
   every attachment slot.
+  Pick one character or all of them.
 - **Search and type filter** – filter by name, sender or character, and by type:
   cloth, leather & skins, metal & stone, herbs, cooking, elemental, enchanting,
   consumables, gear, recipes and more. Totals across all characters are shown on top.
@@ -27,6 +28,12 @@ warned before mail is deleted.
   Right-click Take to take at least a set amount (e.g. 200 Runecloth): since mail
   stacks can't be split, it picks the stacks that go over by as little as possible.
   COD mail is always skipped.
+- **Send to...** – right-click Take, choose an amount and a recipient (pre-filled
+  with the sender, or pick one of your alts). MailTally takes the items out, splits a
+  stack if needed and mails exactly that many, 12 attachments per letter.
+- **Resend returned mail** – a letter that was already returned is deleted when it
+  expires. Open it at the mailbox and click **Resend**: everything goes back to the
+  other character in a new letter with a fresh 30-day timer.
 - **Expiry warnings** – split by what actually happens when mail expires:
   **red** = already returned once and will be **deleted**, **orange** = will be sent
   back to the sender. Shown in the window, in chat on login, and as a badge on the
@@ -78,6 +85,10 @@ a short guide.
 - **Taking safely.** Take all works as a queue: one stack at a time, waiting for the
   server's inbox update (with a timeout fallback) before the next. It stops on full
   bags, a closed mailbox or a game error, and never opens COD mail.
+- **Sending.** Send to... and Resend run the same queue, then attach one stack at a
+  time from the bags (`C_Container.SplitContainerItem` for exact amounts), send, and
+  wait for `MAIL_SEND_SUCCESS` before the next letter. If the game ever blocks the
+  addon from pressing Send, the attachments stay in the Send Mail form for you.
 - **Expiry rules.** Each letter's expiry is stored as an absolute time. Letters that
   were already returned are flagged, because those are deleted instead of returned.
 - **Item types** come from `GetItemInfoInstant` class/subclass IDs, so filtering works

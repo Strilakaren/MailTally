@@ -166,6 +166,21 @@ local function TypeOK(id)
   return cat.test(ItemClass(id)) and true or false
 end
 
+-- Character shown on the By character tab: a character key, or nil for all.
+-- A character that was deleted from MailTally counts as "all".
+local function CurrentCharFilter()
+  local key = MailTallyDB.ui.charFilter
+  if key and MailTallyDB.chars[key] then return key end
+  return nil
+end
+
+local function CharFilterLabel()
+  local key = CurrentCharFilter()
+  if not key then return "All characters" end
+  local c = MailTallyDB.chars[key]
+  return "|cffffffff" .. (c.name or key) .. "|r"
+end
+
 -- Gold is only shown when no type filter is chosen.
 local function ShowGold()
   return CurrentCategory().key == "all"
@@ -191,6 +206,7 @@ local function ShowMenu(anchor, options, current, onSelect)
     menu = CreateFrame("Frame", "MailTallyMenu", UIParent,
       BackdropTemplateMixin and "BackdropTemplate" or nil)
     menu:SetFrameStrata("FULLSCREEN_DIALOG")
+    menu:SetClampedToScreen(true)
     menu:EnableMouse(true)
     if menu.SetBackdrop then
       menu:SetBackdrop({
@@ -331,6 +347,8 @@ local function AddWarning(lines)
     table.insert(delExtra, " ")
     table.insert(delExtra, "These letters were already returned once.")
     table.insert(delExtra, "Take the items out before they expire, or they are lost.")
+    table.insert(delExtra, "Or resend them for a new 30 days: open the letter at the")
+    table.insert(delExtra, "mailbox and click Resend.")
     table.insert(lines, {
       icon = "Interface\\DialogFrame\\UI-Dialog-Icon-AlertNew",
       text = string.format("|cffff4040%d letter(s) will be DELETED within %d days|r", del, days),
@@ -407,6 +425,7 @@ local function CharRowsDetailed(c, sub)
           tag .. (it.link or it.name) .. "  |cff909090" .. from .. "|r",
           TimeLeft(m.expires, m.returned), extra)
         if isMe and not m.pending then MarkTake(row, a) end
+        if isMe and m.returned and not m.pending then row.resend = m end
         table.insert(sub, row)
       end
     end
@@ -416,6 +435,7 @@ local function CharRowsDetailed(c, sub)
         text = tag .. "Gold  |cff909090" .. from .. "|r",
         right = Money(m.money) .. "   " .. TimeLeft(m.expires, m.returned),
         takeGold = isMe and not m.pending,
+        resend = (isMe and m.returned and not m.pending) and m or nil,
       })
     end
   end
@@ -479,8 +499,9 @@ end
 
 local function BuildChars(lines)
   AddWarning(lines)
-  -- While searching or filtering by type: totals across all characters on top.
-  if filter ~= "" or not ShowGold() then
+  -- While searching or filtering by type: totals across all characters on top
+  -- (not when only one character is shown).
+  if (filter ~= "" or not ShowGold()) and not CurrentCharFilter() then
     local first = true
     for _, a in ipairs((Aggregate())) do
       if Match(a.name) then
@@ -494,25 +515,29 @@ local function BuildChars(lines)
   end
 
   local grouped = not MailTallyDB.ui.ungrouped
+  local only = CurrentCharFilter()
   for _, c in ipairs(ns.SortedChars()) do
-    local sub = {}
-    if grouped then CharRowsGrouped(c, sub) else CharRowsDetailed(c, sub) end
+    if not only or c.key == only then
+      local sub = {}
+      if grouped then CharRowsGrouped(c, sub) else CharRowsDetailed(c, sub) end
 
-    if #sub > 0 or (Match(c.name) and ShowGold()) then
-      local info
-      if c.lastScan then
-        info = (c.mailCount or 0) .. " letters · checked " .. Ago(c.lastScan)
-        if (c.mailTotal or 0) > (c.mailCount or 0) then
-          info = info .. " |cffff8000(" .. c.mailTotal .. " total)|r"
+      if #sub > 0 or (Match(c.name) and ShowGold()) or only then
+        local info
+        if c.lastScan then
+          info = (c.mailCount or 0) .. " letters · checked " .. Ago(c.lastScan)
+          if (c.mailTotal or 0) > (c.mailCount or 0) then
+            info = info .. " |cffff8000(" .. c.mailTotal .. " total)|r"
+          end
+        else
+          info = "|cffff6060not checked yet|r"
         end
-      else
-        info = "|cffff6060not checked yet|r"
-      end
-      local realm = (c.realm and c.realm ~= "") and (" |cff909090– " .. c.realm .. "|r") or ""
-      table.insert(lines, { header = true, text = ClassName(c) .. realm, right = info })
-      for _, l in ipairs(sub) do table.insert(lines, l) end
-      if #sub == 0 and filter == "" then
-        table.insert(lines, { text = "|cff909090  (empty mailbox)|r" })
+        local realm = (c.realm and c.realm ~= "") and (" |cff909090– " .. c.realm .. "|r") or ""
+        table.insert(lines, { header = true, text = ClassName(c) .. realm, right = info })
+        for _, l in ipairs(sub) do table.insert(lines, l) end
+        if #sub == 0 then
+          table.insert(lines, { text = filter == "" and ShowGold() and "|cff909090  (empty mailbox)|r"
+                                      or "|cff909090  No matches.|r" })
+        end
       end
     end
   end
@@ -665,6 +690,131 @@ local function AskTakeAmount(key, name)
   StaticPopup_Show("MAILTALLY_TAKE_AMOUNT", name or "?", nil, { key = key, name = name })
 end
 
+---------------------------------------------------------------------------
+-- "Send to..." dialog: amount + recipient, from a row's right-click menu
+---------------------------------------------------------------------------
+local sendDialog
+
+local function MakeBox(parent, width, numeric)
+  local e = CreateFrame("EditBox", nil, parent, "InputBoxTemplate")
+  e:SetSize(width, 20)
+  e:SetAutoFocus(false)
+  if numeric then e:SetNumeric(true); e:SetMaxLetters(6) else e:SetMaxLetters(48) end
+  e:SetScript("OnEscapePressed", function() parent:Hide() end)
+  return e
+end
+
+local function CreateSendDialog()
+  local f = CreateFrame("Frame", "MailTallySendDialog", UIParent, "BasicFrameTemplateWithInset")
+  f:SetSize(300, 160)
+  f:SetPoint("CENTER", 0, 120)
+  f:SetFrameStrata("DIALOG")
+  f:EnableMouse(true)
+  f:SetMovable(true)
+  f:RegisterForDrag("LeftButton")
+  f:SetScript("OnDragStart", f.StartMoving)
+  f:SetScript("OnDragStop", f.StopMovingOrSizing)
+  tinsert(UISpecialFrames, "MailTallySendDialog")
+
+  f.title = f:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+  f.title:SetPoint("TOP", 0, -5)
+  f.title:SetWidth(260)
+  f.title:SetWordWrap(false)
+
+  f.info = f:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+  f.info:SetPoint("TOPLEFT", 16, -32)
+
+  local l1 = f:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+  l1:SetPoint("TOPLEFT", 16, -56)
+  l1:SetText("Amount:")
+  f.amount = MakeBox(f, 70, true)
+  f.amount:SetPoint("LEFT", l1, "LEFT", 70, 0)
+
+  local l2 = f:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+  l2:SetPoint("TOPLEFT", 16, -84)
+  l2:SetText("To:")
+  f.to = MakeBox(f, 130, false)
+  f.to:SetPoint("LEFT", l2, "LEFT", 70, 0)
+
+  -- Pick one of your own characters as recipient.
+  local alts = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
+  alts:SetSize(64, 20)
+  alts:SetPoint("LEFT", f.to, "RIGHT", 6, 0)
+  alts:SetText("Alts")
+  alts:SetNormalFontObject("GameFontNormalSmall")
+  alts:SetScript("OnClick", function(self)
+    local options, me = {}, ns.MyKey()
+    for _, c in ipairs(ns.SortedChars()) do
+      if c.key ~= me then table.insert(options, { key = c.name, label = ClassName(c) }) end
+    end
+    if #options == 0 then return end
+    ShowMenu(self, options, f.to:GetText(), function(name) f.to:SetText(name) end)
+  end)
+
+  local function Go()
+    local n = tonumber(f.amount:GetText())
+    local to = f.to:GetText()
+    if not n or n < 1 then f.amount:SetFocus(); return end
+    if not to or to:match("^%s*$") then f.to:SetFocus(); return end
+    f:Hide()
+    ns.SendAmount(f.key, f.name, n, to)
+  end
+
+  local ok = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
+  ok:SetSize(100, 22)
+  ok:SetPoint("BOTTOMRIGHT", f, "BOTTOM", -4, 12)
+  ok:SetText("Send")
+  ok:SetScript("OnClick", Go)
+  local cancel = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
+  cancel:SetSize(100, 22)
+  cancel:SetPoint("BOTTOMLEFT", f, "BOTTOM", 4, 12)
+  cancel:SetText(CANCEL or "Cancel")
+  cancel:SetScript("OnClick", function() f:Hide() end)
+
+  f.amount:SetScript("OnEnterPressed", function() f.to:SetFocus() end)
+  f.amount:SetScript("OnTabPressed", function() f.to:SetFocus() end)
+  f.to:SetScript("OnEnterPressed", Go)
+  f.to:SetScript("OnTabPressed", function() f.amount:SetFocus() end)
+  f:SetScript("OnHide", HideMenu)
+  return f
+end
+
+local function AskSendAmount(key, name)
+  sendDialog = sendDialog or CreateSendDialog()
+  local total, sender = ns.MailItemInfo(key)
+  sendDialog.key, sendDialog.name = key, name
+  sendDialog.title:SetText("Send " .. (name or "?"))
+  sendDialog.info:SetText(total .. " in this mailbox · postage is paid as usual")
+  sendDialog.amount:SetText(total > 0 and tostring(total) or "")
+  sendDialog.to:SetText(sender or "")
+  sendDialog:Show()
+  sendDialog.amount:SetFocus()
+  sendDialog.amount:HighlightText()
+end
+
+-- Right-click on a row's Take button: more choices.
+local function ShowRowMenu(anchor, d)
+  local options = {}
+  if d.takeKey then
+    table.insert(options, { key = "amount", label = "Take an amount..." })
+    table.insert(options, { key = "send",   label = "Send to..." })
+  end
+  local i = d.resend and ns.FindReturnedLetter(d.resend)
+  if i and ns.CanResend(i) then
+    table.insert(options, { key = "resend", label = "Resend letter to " .. (d.resend.sender or "?") })
+  end
+  if #options == 0 then return end
+  ShowMenu(anchor, options, nil, function(key)
+    if key == "amount" then AskTakeAmount(d.takeKey, d.takeName)
+    elseif key == "send" then AskSendAmount(d.takeKey, d.takeName)
+    elseif key == "resend" then
+      -- Look it up again: the inbox may have changed since the menu opened.
+      local k = ns.FindReturnedLetter(d.resend)
+      if k then ns.ResendLetter(k) end
+    end
+  end)
+end
+
 local function GetRow(i)
   local r = rows[i]
   if r then return r end
@@ -706,8 +856,8 @@ local function GetRow(i)
   r.take:SetScript("OnClick", function(self, button)
     local d = self:GetParent().data
     if not d then return end
-    if d.takeGold then ns.TakeGold()
-    elseif d.takeKey and button == "RightButton" then AskTakeAmount(d.takeKey, d.takeName)
+    if button == "RightButton" then ShowRowMenu(self, d)
+    elseif d.takeGold then ns.TakeGold()
     elseif d.takeKey then ns.TakeAll(d.takeKey, d.takeName) end
   end)
   r.take:SetScript("OnEnter", function(self)
@@ -720,7 +870,10 @@ local function GetRow(i)
       GameTooltip:AddLine("Take all")
       GameTooltip:AddLine("Takes every stack of this item from all letters", 1, 1, 1)
       GameTooltip:AddLine("in the open mailbox.", 1, 1, 1)
-      GameTooltip:AddLine("Right-click: take at least a set amount.", 0.4, 1, 0.4)
+      GameTooltip:AddLine("Right-click: take an amount, or send to someone.", 0.4, 1, 0.4)
+    end
+    if d and d.resend then
+      GameTooltip:AddLine("Right-click: resend this returned letter.", 0.4, 1, 0.4)
     end
     GameTooltip:AddLine("COD mail is skipped.", 0.7, 0.7, 0.7)
     GameTooltip:Show()
@@ -757,6 +910,13 @@ function ns.Refresh()
   local onSales = tab == "sales"
   frame.typeBtn:SetShown(not onSales)
   if onSales then HideMenu() end
+
+  local onChars = tab == "chars"
+  frame.charBtn:SetShown(onChars)
+  frame.charBtn:SetText(CharFilterLabel())
+  if not onChars and menu and menu.anchor == frame.charBtn then HideMenu() end
+  frame.takeCat:ClearAllPoints()
+  frame.takeCat:SetPoint("LEFT", onChars and frame.charBtn or frame.typeBtn, "RIGHT", 6, 0)
 
   -- "Take <category>" button: only at a mailbox with a type filter chosen.
   local canTakeCat = not onSales and cat.key ~= "all" and ns.IsMailOpen() and not ns.IsTaking()
@@ -803,7 +963,7 @@ end
 ---------------------------------------------------------------------------
 local function CreateMainFrame()
   local f = CreateFrame("Frame", "MailTallyFrame", UIParent, "BasicFrameTemplateWithInset")
-  f:SetSize(620, 490)
+  f:SetSize(700, 490)
   f:SetPoint("CENTER")
   f:SetFrameStrata("HIGH")
   f:SetMovable(true)
@@ -869,7 +1029,7 @@ local function CreateMainFrame()
 
   -- Second toolbar row: item type filter (left) and expiry warning (right).
   local typeBtn = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
-  typeBtn:SetSize(170, 22)
+  typeBtn:SetSize(150, 22)
   typeBtn:SetPoint("TOPLEFT", 12, -58)
   typeBtn:SetScript("OnClick", function(self)
     ShowMenu(self, CATEGORIES, MailTallyDB.ui.category or "all", function(key)
@@ -880,11 +1040,27 @@ local function CreateMainFrame()
   end)
   f.typeBtn = typeBtn
 
+  -- Character picker (By character tab only): all characters or just one.
+  local charBtn = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
+  charBtn:SetSize(130, 22)
+  charBtn:SetPoint("LEFT", typeBtn, "RIGHT", 6, 0)
+  charBtn:SetScript("OnClick", function(self)
+    local options = { { key = "all", label = "All characters" } }
+    for _, c in ipairs(ns.SortedChars()) do
+      table.insert(options, { key = c.key, label = ClassName(c) })
+    end
+    ShowMenu(self, options, CurrentCharFilter() or "all", function(key)
+      MailTallyDB.ui.charFilter = key ~= "all" and key or nil
+      f.scroll:SetVerticalScroll(0)
+      ns.Refresh()
+    end)
+  end)
+  f.charBtn = charBtn
+
   -- "Take all <category>": takes every item of the chosen type from the
   -- open mailbox, e.g. all herbs for an alchemist or a herb bank.
   local takeCat = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
-  takeCat:SetSize(160, 22)
-  takeCat:SetPoint("LEFT", typeBtn, "RIGHT", 6, 0)
+  takeCat:SetSize(150, 22)
   takeCat:SetNormalFontObject("GameFontNormalSmall")
   takeCat:SetHighlightFontObject("GameFontHighlightSmall")
   takeCat:SetScript("OnClick", function()
@@ -1052,7 +1228,7 @@ end
 ---------------------------------------------------------------------------
 -- Buttons next to the mailbox: open MailTally, and collect all gold
 ---------------------------------------------------------------------------
-local goldButton
+local goldButton, resendButton
 local function CreateMailButton()
   if not MailFrame then return end
   local b = CreateFrame("Button", nil, MailFrame, "UIPanelButtonTemplate")
@@ -1080,6 +1256,43 @@ local function CreateMailButton()
   -- Disabled buttons get no mouse events by default; keep the tooltip working.
   if goldButton.SetMotionScriptsWhileDisabled then goldButton:SetMotionScriptsWhileDisabled(true) end
   goldButton:Disable()
+
+  -- "Resend" next to an opened letter that was returned to you. The game
+  -- only offers Delete for those; this takes everything out and sends it
+  -- back in a new letter, which starts a new 30-day timer.
+  if OpenMailFrame then
+    local r = CreateFrame("Button", nil, OpenMailFrame, "UIPanelButtonTemplate")
+    r:SetSize(100, 22)
+    r:SetPoint("TOPLEFT", OpenMailFrame, "TOPRIGHT", 4, -30)
+    r:SetText("Resend")
+    r:SetScript("OnClick", function()
+      local id = InboxFrame and InboxFrame.openMailID
+      if id then ns.ResendLetter(id) end
+    end)
+    r:SetScript("OnEnter", function(self)
+      local id = InboxFrame and InboxFrame.openMailID
+      GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+      GameTooltip:AddLine("Resend to " .. tostring(id and ns.ResendTarget(id) or "?"))
+      GameTooltip:AddLine("Takes everything out of this returned letter and", 1, 1, 1)
+      GameTooltip:AddLine("sends it back in a new letter, with a new 30-day timer.", 1, 1, 1)
+      GameTooltip:AddLine("Needs bag space; postage is paid as usual.", 0.7, 0.7, 0.7)
+      GameTooltip:Show()
+    end)
+    r:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    r:Hide()
+    resendButton = r
+    OpenMailFrame:HookScript("OnShow", function() ns.UpdateBadge() end)
+    OpenMailFrame:HookScript("OnHide", function() r:Hide() end)
+    if OpenMail_Update then hooksecurefunc("OpenMail_Update", function() ns.UpdateBadge() end) end
+  end
+end
+
+local function UpdateResendButton()
+  if not resendButton then return end
+  local id = InboxFrame and InboxFrame.openMailID
+  local show = id and OpenMailFrame:IsShown() and ns.CanResend(id)
+  resendButton:SetShown(show and true or false)
+  resendButton:SetEnabled(not ns.IsTaking())
 end
 
 -- Called whenever data changes: update the minimap badge and the
@@ -1089,6 +1302,7 @@ function ns.UpdateBadge()
   if goldButton then
     goldButton:SetEnabled((ns.HasGoldToTake() and not ns.IsTaking()) and true or false)
   end
+  UpdateResendButton()
   local b = ns.minimapButton
   if not b then return end
   local days = ns.WarnDays()
@@ -1168,7 +1382,8 @@ local WELCOME_TEXT = table.concat({
   " ",
   "|cffffd1003. Tabs|r",
   "|cffffffffAll items|r – everything summed across characters, with value.",
-  "|cffffffffBy character|r – each mailbox; tick |cffffffffGroup|r for one row per item.",
+  "|cffffffffBy character|r – each mailbox; tick |cffffffffGroup|r for one row per item,",
+  "or pick one character with the |cffffffffAll characters|r button.",
   "|cffffffffLog|r – what you have sent and taken out.",
   "Use the search box or the |cffffffffType|r button (cloth, herbs, ...) to filter.",
   "Shift-click a row to link the item.",
@@ -1178,8 +1393,13 @@ local WELCOME_TEXT = table.concat({
   "that item from all letters. Choose a |cffffffffType|r (e.g. Herbs) and click",
   "|cffffffffTake all Herbs|r to take every item of that type. Use",
   "|cffffffffCollect gold|r next to the mailbox for all the gold.",
-  "Right-click |cffffffffTake|r to take at least a set amount, e.g. 200 Runecloth.",
+  "Right-click |cffffffffTake|r to take at least a set amount, e.g. 200 Runecloth,",
+  "or |cffffffffSend to...|r: MailTally takes it out and mails exactly that many.",
   "COD mail is always skipped.",
+  " ",
+  "|cffffd100Resend|r – open a letter that was returned to you and click",
+  "|cffffffffResend|r next to it: everything goes back in a new letter, with a",
+  "new 30-day timer, instead of being deleted.",
   " ",
   "|cffffd100Sales tab|r – gold from auctions you sold, today, this week and",
   "this month, and which items earned the most.",

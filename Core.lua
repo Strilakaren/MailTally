@@ -249,9 +249,9 @@ local PREFIX = "|cffffd100MailTally:|r "
 -- While running: { match = fn(itemID, name, count) or nil for gold, label,
 -- taken, waiting, and for "take an amount": amount, onTake }
 local take
+local send   -- the send queue, see "Send from the mailbox" below
 
 function ns.IsMailOpen() return mailOpen end
-function ns.IsTaking() return take ~= nil end
 ns.MyKey = MyKey
 
 local function FreeBagSlots()
@@ -262,37 +262,41 @@ local function FreeBagSlots()
   return free
 end
 
--- Next thing to take. With a match function: the next attachment it accepts
--- (returns letter i and slot j). Without: the next letter with gold (i only).
-local function FindNext(match)
+-- Next thing to take for t = { match, letter, money }:
+--   match(itemID, name, count): attachments to take (nil = gold only)
+--   letter(i): only look in letters it accepts (nil = all letters)
+--   money: also take the gold (always true when match is nil)
+-- Returns letter i and slot j for an attachment, or i alone for gold.
+local function FindNext(t)
   for i = 1, (GetInboxNumItems()) do
     local _, _, _, _, money, cod, _, itemCount = GetInboxHeaderInfo(i)
-    if (cod or 0) == 0 then
-      if match then
-        if itemCount and itemCount > 0 then
-          for j = 1, MAX_RECEIVE do
-            local name, itemID, _, count = GetInboxItem(i, j)
-            if name and match(itemID, name, count or 1) then return i, j end
-          end
+    if (cod or 0) == 0 and (not t.letter or t.letter(i)) then
+      if (not t.match or t.money) and (money or 0) > 0 then return i end
+      if t.match and itemCount and itemCount > 0 then
+        for j = 1, MAX_RECEIVE do
+          local name, itemID, _, count = GetInboxItem(i, j)
+          if name and t.match(itemID, name, count or 1) then return i, j end
         end
-      elseif (money or 0) > 0 then
-        return i
       end
     end
   end
 end
 
+-- Ends the take. take.onDone (if set) runs afterwards, e.g. to send on.
 local function StopTake(msg)
-  if take and msg then print(PREFIX .. msg) end
+  local t = take
+  if t and msg then print(PREFIX .. msg) end
   take = nil
   ns.Changed()
+  if t and t.onDone then t.onDone() end
 end
 
 local function TakeStep()
   if not take then return end
   if not mailOpen then return StopTake("stopped – the mailbox was closed.") end
-  local i, j = FindNext(take.match)
+  local i, j = FindNext(take)
   if not i then
+    if take.quiet then return StopTake() end
     if take.amount then
       return StopTake(string.format("took %d of %s (asked for %d).",
         take.amount.got, take.label, take.amount.target))
@@ -320,7 +324,7 @@ end
 -- extra: optional fields for the take, e.g. amount and onTake(i, j), which
 -- runs just before each attachment is taken.
 local function StartTake(match, label, extra)
-  if not mailOpen or take then return end
+  if not mailOpen or take or send then return end
   take = { match = match, label = label or "?", taken = 0 }
   for k, v in pairs(extra or {}) do take[k] = v end
   ns.Changed()
@@ -362,11 +366,10 @@ local function PickStacks(counts, target)
   return need, best or 0
 end
 
--- Take at least `target` of one item, as little over as possible.
--- Mail stacks cannot be split, so the result may be a little over.
-function ns.TakeAmount(key, name, target)
-  target = math.floor(tonumber(target) or 0)
-  if not key or target < 1 or not mailOpen or take then return end
+-- Take settings for "at least `target` of one item, as little over as
+-- possible" (mail stacks cannot be split). Returns match, extra for
+-- StartTake, or nil if the mailbox has none of the item.
+local function AmountTake(key, target)
   local counts, total = {}, 0
   for i = 1, (GetInboxNumItems()) do
     local _, _, _, _, _, cod = GetInboxHeaderInfo(i)
@@ -384,9 +387,9 @@ function ns.TakeAmount(key, name, target)
   -- need = nil means "everything" (there is not more than asked for).
   local need = total > target and PickStacks(counts, target) or nil
   local amount = { target = target, got = 0 }
-  StartTake(function(itemID, itemName, count)
+  return function(itemID, itemName, count)
     return (itemID or itemName) == key and (not need or (need[count] or 0) > 0)
-  end, name, {
+  end, {
     amount = amount,
     onTake = function(i, j)
       local _, _, _, count = GetInboxItem(i, j)
@@ -394,7 +397,15 @@ function ns.TakeAmount(key, name, target)
       amount.got = amount.got + count
       if need then need[count] = (need[count] or 1) - 1 end
     end,
-  })
+  }
+end
+
+-- Take at least `target` of one item, as little over as possible.
+function ns.TakeAmount(key, name, target)
+  target = math.floor(tonumber(target) or 0)
+  if not key or target < 1 or not mailOpen or take then return end
+  local match, extra = AmountTake(key, target)
+  if match then StartTake(match, name, extra) end
 end
 
 -- Take every stack the test accepts, e.g. all items of a category.
@@ -408,8 +419,291 @@ function ns.TakeGold()
 end
 
 -- True if the open mailbox has gold that can be collected (not COD).
+local GOLD_ONLY = {}
 function ns.HasGoldToTake()
-  return mailOpen and FindNext(nil) ~= nil
+  return mailOpen and FindNext(GOLD_ONLY) ~= nil
+end
+
+---------------------------------------------------------------------------
+-- Send from the mailbox: take items out, attach them to new mail and send.
+-- Used for "Send to..." (an amount of one item) and "Resend" (everything in
+-- a returned letter, so it starts a new 30-day timer).
+--
+-- Works like doing it by hand: one attachment at a time from the bags
+-- (splitting a stack for an exact amount), up to 12 per letter, then send
+-- and wait for the server before the next letter. If the game refuses to
+-- let an addon press Send, the attachments stay in the Send Mail form so
+-- you can click Send yourself.
+---------------------------------------------------------------------------
+-- While running: { to, subject, items = { { key, name, left, sent } },
+--                  money, mails, waiting, short }
+local Box = C_Container
+
+function ns.IsTaking() return take ~= nil or send ~= nil end
+
+local function BagRange()
+  return 0, (NUM_TOTAL_EQUIPPED_BAG_SLOTS or NUM_BAG_SLOTS or 4)
+end
+
+-- A bag slot holding the item that is not locked (e.g. already being moved).
+local function FindBagStack(key)
+  local first, last = BagRange()
+  for bag = first, last do
+    for slot = 1, (Box.GetContainerNumSlots(bag) or 0) do
+      local info = Box.GetContainerItemInfo(bag, slot)
+      if info and not info.isLocked then
+        local hit = info.itemID == key
+        if not hit and type(key) == "string" and info.itemID then
+          hit = (C_Item and C_Item.GetItemNameByID and C_Item.GetItemNameByID(info.itemID)) == key
+        end
+        if hit then return bag, slot, info.stackCount or 1 end
+      end
+    end
+  end
+end
+
+local function SendFormEmpty()
+  for j = 1, MAX_SEND do
+    if GetSendMailItem(j) then return false end
+  end
+  return (GetSendMailMoney() or 0) == 0
+end
+
+local function FreeSendSlot()
+  for j = 1, MAX_SEND do
+    if not GetSendMailItem(j) then return j end
+  end
+end
+
+local function ShowMailTab(n)
+  local t = _G["MailFrameTab" .. n]
+  if t and t:IsShown() and t.Click then t:Click() end
+end
+
+local function StopSend(msg)
+  if send and msg then print(PREFIX .. msg) end
+  send = nil
+  ns.Changed()
+end
+
+local function SendDone()
+  local parts = {}
+  for _, it in ipairs(send.items) do
+    if it.sent > 0 then table.insert(parts, it.sent .. " " .. it.name) end
+  end
+  local what = #parts > 0 and table.concat(parts, ", ") or "gold"
+  local msg = string.format("sent %s to %s (%d letter(s)).", what, send.to, send.mails)
+  if send.short then msg = msg .. " Some of it was not in your bags, or could not be mailed." end
+  ShowMailTab(1)
+  StopSend(msg)
+end
+
+local SendStep
+
+local function SendLetter()
+  if FreeSendSlot() == 1 and (send.money or 0) == 0 then return SendDone() end
+  if (send.money or 0) > 0 then
+    SetSendMailMoney(send.money)
+    send.money = 0
+  end
+  local cost = (GetSendMailPrice and GetSendMailPrice() or 0) + (GetSendMailMoney() or 0)
+  if GetMoney() < cost then
+    return StopSend("stopped – not enough gold for postage. The rest is in the Send Mail form.")
+  end
+  if SendMailNameEditBox then SendMailNameEditBox:SetText(send.to) end
+  if SendMailSubjectEditBox then SendMailSubjectEditBox:SetText(send.subject) end
+  send.waiting = true
+  send.mails = send.mails + 1
+  local token = send.mails
+  SendMail(send.to, send.subject, "")
+  -- No answer from the server: most likely the game did not let the addon
+  -- press Send. Everything is still attached, so the player can send it.
+  C_Timer.After(10, function()
+    if send and send.waiting and send.mails == token then
+      StopSend("the letter was not sent. The items are in the Send Mail form – click Send to send them.")
+    end
+  end)
+end
+
+-- Attach one stack, then come back; send when the letter is full or done.
+SendStep = function()
+  if not send or send.waiting then return end
+  if not mailOpen then return StopSend("stopped – the mailbox was closed.") end
+  local it
+  for _, x in ipairs(send.items) do
+    if x.left > 0 then it = x; break end
+  end
+  local slot = FreeSendSlot()
+  if not it or not slot then return SendLetter() end
+
+  local bag, bslot, count = FindBagStack(it.key)
+  if not bag then
+    -- Nothing (unlocked) left in the bags: wait a moment once, then give up.
+    if not it.retried then
+      it.retried = true
+      return C_Timer.After(0.5, SendStep)
+    end
+    it.left = 0
+    send.short = true
+    return C_Timer.After(0, SendStep)
+  end
+  it.retried = nil
+  ClearCursor()
+  local n = math.min(count, it.left)
+  if n < count then
+    Box.SplitContainerItem(bag, bslot, n)
+  else
+    Box.PickupContainerItem(bag, bslot)
+  end
+  ClickSendMailItemButton(slot)
+  if CursorHasItem() then
+    -- The game refused the attachment (e.g. soulbound): skip this item.
+    ClearCursor()
+    it.left = 0
+    send.short = true
+  else
+    it.left = it.left - n
+    it.sent = it.sent + n
+  end
+  C_Timer.After(0.3, SendStep)
+end
+
+-- items: { { key, name, count } }; money in copper (optional).
+local function StartSend(to, subject, items, money)
+  if not mailOpen or take or send then return end
+  local list = {}
+  for _, x in ipairs(items) do
+    if x.count > 0 then
+      table.insert(list, { key = x.key, name = x.name or "?", left = x.count, sent = 0 })
+    end
+  end
+  if #list == 0 and (money or 0) == 0 then return end
+  send = { to = to, subject = (subject and subject ~= "") and subject or "Items",
+           items = list, money = money or 0, mails = 0 }
+  ns.Changed()
+  ShowMailTab(2)
+  -- Give the bags a moment to receive what was just taken from the mail.
+  C_Timer.After(0.6, SendStep)
+end
+
+-- Checks shared by both ways of sending. Returns an error text or nil.
+local function SendProblem(to)
+  if not mailOpen then return "open a mailbox first." end
+  if take or send then return "busy – wait for the current take or send to finish." end
+  if not Box or not Box.GetContainerItemInfo then return "sending is not supported on this game version." end
+  if not to or to == "" then return "no recipient." end
+  local me = (UnitName("player") or ""):lower()
+  if to:lower() == me or to:lower():match("^([^%-]+)") == me then
+    return "you can't send mail to yourself – pick another character."
+  end
+  if not SendFormEmpty() then return "clear the Send Mail form first (it already has attachments or gold)." end
+end
+
+-- Send `target` of one item (key = item ID or name) to `to`: takes at least
+-- that many from the mail, then sends exactly that many (or what was there).
+function ns.SendAmount(key, name, target, to)
+  target = math.floor(tonumber(target) or 0)
+  to = (to or ""):gsub("^%s+", ""):gsub("%s+$", "")
+  local problem = SendProblem(to)
+  if problem then return print(PREFIX .. problem) end
+  if not key or target < 1 then return end
+  local match, extra = AmountTake(key, target)
+  if not match then return print(PREFIX .. "there is no " .. tostring(name) .. " in this mailbox.") end
+  extra.quiet = true
+  extra.onDone = function()
+    local n = math.min(target, extra.amount.got)
+    if mailOpen and n > 0 then
+      StartSend(to, name .. (n > 1 and (" x" .. n) or ""), { { key = key, name = name, count = n } })
+    end
+  end
+  StartTake(match, name, extra)
+end
+
+-- For the Send dialog: how many of the item the open mailbox has (not COD),
+-- and the first player who sent it (auction and system mail are skipped).
+function ns.MailItemInfo(key)
+  local total, sender = 0, nil
+  if not mailOpen then return 0 end
+  for i = 1, (GetInboxNumItems()) do
+    local _, _, from, _, _, cod, _, _, _, _, _, canReply = GetInboxHeaderInfo(i)
+    if (cod or 0) == 0 then
+      for j = 1, MAX_RECEIVE do
+        local name, itemID, _, count = GetInboxItem(i, j)
+        if name and (itemID or name) == key then
+          total = total + (count or 1)
+          if not sender and canReply and from then sender = from end
+        end
+      end
+    end
+  end
+  return total, sender
+end
+
+-- Inbox index of a returned letter, matched on sender, subject and expiry
+-- (from a stored scan, so the MailTally window can point at it).
+function ns.FindReturnedLetter(m)
+  if not mailOpen or not m then return nil end
+  local now = time()
+  for i = 1, (GetInboxNumItems()) do
+    local _, _, sender, subject, _, _, daysLeft, _, _, wasReturned = GetInboxHeaderInfo(i)
+    if wasReturned and Plain(sender) == m.sender and Plain(subject) == (m.subject or "")
+       and math.abs(now + (daysLeft or 0) * DAY - (m.expires or 0)) < 3600 then
+      return i
+    end
+  end
+end
+
+-- True if letter i can be resent: returned, not COD, with items or gold.
+function ns.CanResend(i)
+  if not mailOpen or not i then return false end
+  local _, _, sender, _, money, cod, _, itemCount, _, wasReturned = GetInboxHeaderInfo(i)
+  return wasReturned and sender ~= nil and (cod or 0) == 0
+     and ((itemCount or 0) > 0 or (money or 0) > 0) and true or false
+end
+
+function ns.ResendTarget(i)
+  local _, _, sender = GetInboxHeaderInfo(i)
+  return sender
+end
+
+-- Resend a returned letter: take everything out and send it to whoever it
+-- came back from, in a new letter with a fresh 30-day timer.
+function ns.ResendLetter(i)
+  if not ns.CanResend(i) then return print(PREFIX .. "that letter can't be resent.") end
+  local _, _, sender, subject, _, _, daysLeft = GetInboxHeaderInfo(i)
+  local problem = SendProblem(sender)
+  if problem then return print(PREFIX .. problem) end
+
+  -- Recognise the letter by its header, since inbox positions shift.
+  local function sameLetter(k)
+    local _, _, s, sub, _, _, d, _, _, ret = GetInboxHeaderInfo(k)
+    return ret and s == sender and sub == subject and math.abs((d or 0) - (daysLeft or 0)) < 0.01
+  end
+  local got, order, money = {}, {}, 0
+  StartTake(function() return true end, "letter", {
+    letter = sameLetter,
+    money = true,
+    quiet = true,
+    onTake = function(k, j)
+      if j then
+        local name, itemID, _, count = GetInboxItem(k, j)
+        local key = itemID or name
+        if key then
+          if not got[key] then
+            got[key] = { key = key, name = name, count = 0 }
+            table.insert(order, got[key])
+          end
+          got[key].count = got[key].count + (count or 1)
+        end
+      else
+        local _, _, _, _, m = GetInboxHeaderInfo(k)
+        money = money + (m or 0)
+      end
+    end,
+    onDone = function()
+      if mailOpen then StartSend(sender, subject, order, money) end
+    end,
+  })
 end
 
 ---------------------------------------------------------------------------
@@ -497,11 +791,18 @@ ev:SetScript("OnEvent", function(_, event, arg1, arg2)
     if mailOpen then ScanInbox() end
     mailOpen = false
     if take then StopTake("stopped – the mailbox was closed.") end
+    if send then StopSend("stopped – the mailbox was closed.") end
     ns.Changed()   -- hide the Take buttons
   elseif event == "MAIL_SEND_SUCCESS" then
     CommitSend()
+    -- Our letter went through: attach the next one.
+    if send and send.waiting then
+      send.waiting = false
+      C_Timer.After(0.5, SendStep)
+    end
   elseif event == "MAIL_FAILED" then
     pending = nil
+    if send and send.waiting then StopSend("the letter could not be sent.") end
   elseif event == "UI_ERROR_MESSAGE" then
     -- e.g. "Inventory is full": stop a running take-all.
     if take then StopTake("stopped – " .. tostring(arg2 or arg1)) end
