@@ -16,8 +16,7 @@ warned before mail is deleted.
   holds how many and an estimated value.
 - **By character** – each character's mailbox and when it was last checked. Group by
   item type (one row per item with total, letter count and earliest expiry) or show
-  every attachment slot.
-  Pick one character or all of them.
+  every attachment slot, for all characters or just one.
 - **Search and type filter** – filter by name, sender or character, and by type:
   cloth, leather & skins, metal & stone, herbs, cooking, elemental, enchanting,
   consumables, gear, recipes and more. Totals across all characters are shown on top.
@@ -30,8 +29,8 @@ warned before mail is deleted.
   COD mail is always skipped.
 - **Send to...** – right-click Take, choose an amount and a recipient (pre-filled
   with the sender; type any name, or use **Pick** for your alts, people you mailed
-  recently and friends). MailTally takes the items out, splits a
-  stack if needed and mails exactly that many, 12 attachments per letter.
+  recently and friends). MailTally takes the items out, splits a stack if needed
+  and mails exactly that many, 12 attachments per letter.
 - **Resend returned mail** – a letter that was already returned is deleted when it
   expires. Open it at the mailbox and click **Resend**: everything goes back to the
   other character in a new letter with a fresh 30-day timer.

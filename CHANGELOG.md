@@ -5,7 +5,8 @@
 - By character tab: pick one character or all (the "Char:" button).
 - Send to...: right-click Take on an item, choose an amount and a recipient. MailTally
   takes the items out, splits a stack if needed and mails exactly that many.
-  Splitting needs one free bag slot.- Resend: open a returned letter at the mailbox and click Resend to send everything
+  Splitting needs one free bag slot.
+- Resend: open a returned letter at the mailbox and click Resend to send everything
   back in a new letter with a fresh 30-day timer, instead of letting it be deleted.
   Also in the right-click menu of returned letters (By character, Group off).
 - The window is a bit wider to fit the new button.
