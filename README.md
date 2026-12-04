@@ -48,6 +48,12 @@ warned before mail is deleted.
 
 ![Sales tab with auction income](media/sales.png)
 
+![By character tab with the Char: picker](media/char-filter.png)
+
+![Send to... dialog with the Pick menu for recipients](media/send-dialog.png)
+
+![Resend button next to a returned letter](media/resend.png)
+
 ## Installation
 
 1. Download the latest release zip (or clone this repository).
