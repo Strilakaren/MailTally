@@ -87,7 +87,8 @@ a short guide.
   server's inbox update (with a timeout fallback) before the next. It stops on full
   bags, a closed mailbox or a game error, and never opens COD mail.
 - **Sending.** Send to... and Resend run the same queue, then attach one stack at a
-  time from the bags (`C_Container.SplitContainerItem` for exact amounts), send, and
+  time from the bags (for an exact amount, the split-off part is put in an empty bag slot first, since
+  the game attaches the whole stack if a split part is attached from the cursor), send, and
   wait for `MAIL_SEND_SUCCESS` before the next letter. If the game ever blocks the
   addon from pressing Send, the attachments stay in the Send Mail form for you.
 - **Expiry rules.** Each letter's expiry is stored as an absolute time. Letters that

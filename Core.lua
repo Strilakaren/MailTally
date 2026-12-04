@@ -456,9 +456,12 @@ local function BagRange()
   return 0, (NUM_TOTAL_EQUIPPED_BAG_SLOTS or NUM_BAG_SLOTS or 4)
 end
 
--- A bag slot holding the item that is not locked (e.g. already being moved).
-local function FindBagStack(key)
+-- The best unlocked bag stack of the item for sending `want` more:
+-- exactly `want` if there is one, else the largest that fits (no split
+-- needed), else the smallest bigger one (to split). Returns bag, slot, count.
+local function FindBagStack(key, want)
   local first, last = BagRange()
+  local fitB, fitS, fitC, bigB, bigS, bigC
   for bag = first, last do
     for slot = 1, (Box.GetContainerNumSlots(bag) or 0) do
       local info = Box.GetContainerItemInfo(bag, slot)
@@ -467,7 +470,31 @@ local function FindBagStack(key)
         if not hit and type(key) == "string" and info.itemID then
           hit = (C_Item and C_Item.GetItemNameByID and C_Item.GetItemNameByID(info.itemID)) == key
         end
-        if hit then return bag, slot, info.stackCount or 1 end
+        if hit then
+          local c = info.stackCount or 1
+          if c == want then return bag, slot, c end
+          if c < want then
+            if not fitC or c > fitC then fitB, fitS, fitC = bag, slot, c end
+          elseif not bigC or c < bigC then
+            bigB, bigS, bigC = bag, slot, c
+          end
+        end
+      end
+    end
+  end
+  if fitB then return fitB, fitS, fitC end
+  return bigB, bigS, bigC
+end
+
+-- An empty slot in an ordinary bag, to put a split-off part of a stack in.
+-- (The game attaches the whole original stack if you attach a split part
+-- straight from the cursor, so the part has to go into the bags first.)
+local function EmptyBagSlot()
+  for bag = 0, (NUM_BAG_SLOTS or 4) do
+    local free, family = Box.GetContainerNumFreeSlots(bag)
+    if (free or 0) > 0 and (family or 0) == 0 then
+      for slot = 1, (Box.GetContainerNumSlots(bag) or 0) do
+        if not Box.GetContainerItemInfo(bag, slot) then return bag, slot end
       end
     end
   end
@@ -547,7 +574,34 @@ SendStep = function()
   local slot = FreeSendSlot()
   if not it or not slot then return SendLetter() end
 
-  local bag, bslot, count = FindBagStack(it.key)
+  -- Step 2 of a split: once the split-off part is in its own bag slot,
+  -- attach that.
+  local sp = send.split
+  if sp then
+    local info = Box.GetContainerItemInfo(sp.bag, sp.slot)
+    if info and not info.isLocked and (info.stackCount or 1) == sp.n then
+      send.split = nil
+      ClearCursor()
+      Box.PickupContainerItem(sp.bag, sp.slot)
+      ClickSendMailItemButton(slot)
+      if CursorHasItem() then
+        ClearCursor()
+        it.left = 0
+        send.short = true
+      else
+        it.left = it.left - sp.n
+        it.sent = it.sent + sp.n
+      end
+      return C_Timer.After(0.3, SendStep)
+    end
+    sp.tries = sp.tries + 1
+    if sp.tries > 15 then
+      return StopSend("stopped – could not split the stack. The split-off part is in your bags.")
+    end
+    return C_Timer.After(0.2, SendStep)
+  end
+
+  local bag, bslot, count = FindBagStack(it.key, it.left)
   if not bag then
     -- Nothing (unlocked) left in the bags: wait a moment once, then give up.
     if not it.retried then
@@ -562,10 +616,21 @@ SendStep = function()
   ClearCursor()
   local n = math.min(count, it.left)
   if n < count then
+    -- Step 1 of a split: move n of the stack into an empty bag slot.
+    local eb, es = EmptyBagSlot()
+    if not eb then
+      return StopSend("stopped – need one free bag slot to split a stack for the exact amount.")
+    end
     Box.SplitContainerItem(bag, bslot, n)
-  else
-    Box.PickupContainerItem(bag, bslot)
+    Box.PickupContainerItem(eb, es)
+    if CursorHasItem() then
+      ClearCursor()
+      return StopSend("stopped – could not split the stack.")
+    end
+    send.split = { bag = eb, slot = es, n = n, tries = 0 }
+    return C_Timer.After(0.3, SendStep)
   end
+  Box.PickupContainerItem(bag, bslot)
   ClickSendMailItemButton(slot)
   if CursorHasItem() then
     -- The game refused the attachment (e.g. soulbound): skip this item.
