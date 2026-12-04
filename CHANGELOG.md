@@ -11,6 +11,7 @@
 - The window is a bit wider to fit the new button.
 - Pick button in the Send dialog: your alts (with surname once seen on a letter),
   recently mailed and friends. Any other name can be typed.
+- Autocomplete in the To field: alts, everyone you have mailed, friends and guild.
 
 ## 1.1.0
 

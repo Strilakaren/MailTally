@@ -762,6 +762,66 @@ local function RecipientOptions()
   return options
 end
 
+-- Names for autocomplete in the To field, best guesses first: your alts,
+-- everyone you mailed (newest first), friends, then your guild.
+local function CompletionNames()
+  local list, seen = {}, {}
+  local function add(name)
+    if name and name ~= "" and not seen[name:lower()] then
+      seen[name:lower()] = true
+      table.insert(list, name)
+    end
+  end
+  local me = ns.MyKey()
+  for _, c in ipairs(ns.SortedChars()) do
+    if c.key ~= me then add(c.fullName or c.name) end
+  end
+  local log = MailTallyDB.log
+  for i = #log, 1, -1 do
+    if log[i].kind == "out" then add(log[i].to) end
+  end
+  local fl = C_FriendList
+  if fl and fl.GetNumFriends and fl.GetFriendInfoByIndex then
+    for i = 1, (fl.GetNumFriends() or 0) do
+      local info = fl.GetFriendInfoByIndex(i)
+      if info then add(info.name) end
+    end
+  end
+  if IsInGuild and IsInGuild() and GetNumGuildMembers and GetGuildRosterInfo then
+    local realm = GetNormalizedRealmName and GetNormalizedRealmName()
+    for i = 1, (GetNumGuildMembers() or 0) do
+      local name = GetGuildRosterInfo(i)
+      -- Same realm: drop the "-Realm" part, like the game's own mail does.
+      if name and realm then name = name:gsub("%-" .. realm:gsub("%p", "%%%0") .. "$", "") end
+      add(name)
+    end
+  end
+  return list
+end
+
+-- As you type in an edit box, fill in the rest of the first matching name
+-- (highlighted, so typing on replaces it; Enter or Tab accepts it).
+local function AttachAutoComplete(box, getNames)
+  local typedLen = 0
+  box:SetScript("OnTextChanged", function(self, userInput)
+    if not userInput then return end
+    local text = self:GetText() or ""
+    local grew = #text > typedLen
+    typedLen = #text
+    if not grew or text == "" then return end
+    local low = text:lower()
+    for _, name in ipairs(getNames()) do
+      if #name > #text and name:sub(1, #text):lower() == low then
+        self:SetText(text .. name:sub(#text + 1))
+        self:HighlightText(#text, #name)
+        self:SetCursorPosition(#text)
+        return
+      end
+    end
+  end)
+  box:HookScript("OnEditFocusGained", function(self) typedLen = #(self:GetText() or "") end)
+end
+
 local function CreateSendDialog()
   local f = CreateFrame("Frame", "MailTallySendDialog", UIParent, "BasicFrameTemplateWithInset")
   f:SetSize(300, 160)
@@ -836,7 +896,17 @@ local function CreateSendDialog()
   f.amount:SetScript("OnEnterPressed", function() f.to:SetFocus() end)
   f.amount:SetScript("OnTabPressed", function() f.to:SetFocus() end)
   f.to:SetScript("OnEnterPressed", Go)
-  f.to:SetScript("OnTabPressed", function() f.amount:SetFocus() end)
+  f.to:SetScript("OnTabPressed", function(self)
+    -- Tab with a suggestion showing: accept it (cursor to the end).
+    local len = #(self:GetText() or "")
+    if self:GetCursorPosition() < len then
+      self:SetCursorPosition(len)
+      self:HighlightText(0, 0)
+    else
+      f.amount:SetFocus()
+    end
+  end)
+  AttachAutoComplete(f.to, CompletionNames)
   f:SetScript("OnHide", HideMenu)
   return f
 end
@@ -849,6 +919,8 @@ local function AskSendAmount(key, name)
   sendDialog.info:SetText(total .. " in this mailbox · postage is paid as usual")
   sendDialog.amount:SetText(total > 0 and tostring(total) or "")
   sendDialog.to:SetText(sender or "")
+  -- Ask the server for a fresh guild list, used by autocomplete.
+  if C_GuildInfo and C_GuildInfo.GuildRoster then C_GuildInfo.GuildRoster() end
   sendDialog:Show()
   sendDialog.amount:SetFocus()
   sendDialog.amount:HighlightText()
@@ -1457,6 +1529,7 @@ local WELCOME_TEXT = table.concat({
   "|cffffffffCollect gold|r next to the mailbox for all the gold.",
   "Right-click |cffffffffTake|r to take at least a set amount, e.g. 200 Runecloth,",
   "or |cffffffffSend to...|r: MailTally takes it out and mails exactly that many.",
+  "The To field fills in names as you type (Tab or Enter to accept).",
   "COD mail is always skipped.",
   " ",
   "|cffffd100Resend|r – open a letter that was returned to you and click",
