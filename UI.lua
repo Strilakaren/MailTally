@@ -54,11 +54,13 @@ local function TimeLeft(exp, deletes)
   return s
 end
 
-local function ClassName(c)
+-- Character name in class color; full = with surname if MailTally has seen it.
+local function ClassName(c, full)
+  local name = (full and c.fullName) or c.name or "?"
   local col = c.class and RAID_CLASS_COLORS and RAID_CLASS_COLORS[c.class]
-  if not col then return c.name or "?" end
+  if not col then return name end
   return string.format("|cff%02x%02x%02x%s|r",
-    math.floor(col.r * 255), math.floor(col.g * 255), math.floor(col.b * 255), c.name or "?")
+    math.floor(col.r * 255), math.floor(col.g * 255), math.floor(col.b * 255), name)
 end
 
 -- Compact money for the right-hand column, e.g. "12g 30s".
@@ -176,9 +178,9 @@ end
 
 local function CharFilterLabel()
   local key = CurrentCharFilter()
-  if not key then return "All characters" end
+  if not key then return "Char: All" end
   local c = MailTallyDB.chars[key]
-  return "|cffffffff" .. (c.name or key) .. "|r"
+  return "Char: |cffffffff" .. (c.name or key) .. "|r"
 end
 
 -- Gold is only shown when no type filter is chosen.
@@ -201,6 +203,7 @@ local function HideMenu()
 end
 
 -- options: { { key = ..., label = "..." }, ... }; current: selected key.
+-- An option with header = true is a grey section title.
 local function ShowMenu(anchor, options, current, onSelect)
   if not menu then
     menu = CreateFrame("Frame", "MailTallyMenu", UIParent,
@@ -236,11 +239,14 @@ local function ShowMenu(anchor, options, current, onSelect)
       hl:SetColorTexture(1, 1, 1, 0.15)
       menu.buttons[i] = b
     end
-    if o.key == current then
+    if o.header then
+      b.text:SetText("|cff909090" .. o.label .. "|r")   -- section title, not clickable
+    elseif o.key == current then
       b.text:SetText("|cffffd100» " .. o.label .. "|r")
     else
       b.text:SetText("   " .. o.label)
     end
+    b:EnableMouse(not o.header)
     b:SetScript("OnClick", function() menu:Hide(); onSelect(o.key) end)
     b:Show()
   end
@@ -704,6 +710,58 @@ local function MakeBox(parent, width, numeric)
   return e
 end
 
+-- Choices for the Pick button, in sections. Each name appears once.
+local RECENT_MAX, FRIENDS_MAX = 8, 15
+
+local function RecipientOptions()
+  local options, seen = {}, {}
+  local myName = (UnitName("player") or ""):lower()
+  local function add(section, name, label)
+    if not name or name == "" then return end
+    local k = name:lower()
+    if seen[k] or k == myName or k:match("^(%S+)") == myName then return end
+    seen[k] = true
+    if not section.added then
+      table.insert(options, { header = true, label = section.title })
+      section.added = true
+    end
+    table.insert(options, { key = name, label = label or name })
+  end
+
+  -- Your other characters, with surname when MailTally has seen it.
+  local alts = { title = "Your characters" }
+  for _, c in ipairs(ns.SortedChars()) do
+    if c.key ~= ns.MyKey() then add(alts, c.fullName or c.name, ClassName(c, true)) end
+    seen[(c.name or ""):lower()] = true   -- don't list an alt again by first name
+  end
+
+  -- People you sent mail to, newest first (from the log).
+  local recent, n = { title = "Recently mailed" }, 0
+  local log = MailTallyDB.log
+  for i = #log, 1, -1 do
+    local e = log[i]
+    if e.kind == "out" and e.to and not seen[e.to:lower()] then
+      add(recent, e.to)
+      n = n + 1
+      if n >= RECENT_MAX then break end
+    end
+  end
+
+  -- Friends list.
+  local friends, fl = { title = "Friends" }, C_FriendList
+  if fl and fl.GetNumFriends and fl.GetFriendInfoByIndex then
+    for i = 1, math.min(fl.GetNumFriends() or 0, FRIENDS_MAX) do
+      local info = fl.GetFriendInfoByIndex(i)
+      if info and info.name then add(friends, info.name) end
+    end
+  end
+
+  if #options == 0 then
+    table.insert(options, { header = true, label = "Nobody yet – type a name" })
+  end
+  return options
+end
+
 local function CreateSendDialog()
   local f = CreateFrame("Frame", "MailTallySendDialog", UIParent, "BasicFrameTemplateWithInset")
   f:SetSize(300, 160)
@@ -736,20 +794,24 @@ local function CreateSendDialog()
   f.to = MakeBox(f, 130, false)
   f.to:SetPoint("LEFT", l2, "LEFT", 70, 0)
 
-  -- Pick one of your own characters as recipient.
-  local alts = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
-  alts:SetSize(64, 20)
-  alts:SetPoint("LEFT", f.to, "RIGHT", 6, 0)
-  alts:SetText("Alts")
-  alts:SetNormalFontObject("GameFontNormalSmall")
-  alts:SetScript("OnClick", function(self)
-    local options, me = {}, ns.MyKey()
-    for _, c in ipairs(ns.SortedChars()) do
-      if c.key ~= me then table.insert(options, { key = c.name, label = ClassName(c) }) end
-    end
-    if #options == 0 then return end
-    ShowMenu(self, options, f.to:GetText(), function(name) f.to:SetText(name) end)
+  -- Pick a recipient: your alts, people you recently mailed, or friends.
+  -- Anyone else (e.g. a guildie): just type the name.
+  local pick = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
+  pick:SetSize(64, 20)
+  pick:SetPoint("LEFT", f.to, "RIGHT", 6, 0)
+  pick:SetText("Pick")
+  pick:SetNormalFontObject("GameFontNormalSmall")
+  pick:SetScript("OnClick", function(self)
+    ShowMenu(self, RecipientOptions(), f.to:GetText(), function(name) f.to:SetText(name) end)
   end)
+  pick:SetScript("OnEnter", function(self)
+    GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+    GameTooltip:AddLine("Pick a recipient")
+    GameTooltip:AddLine("Your alts, people you mailed recently, and friends.", 1, 1, 1)
+    GameTooltip:AddLine("For anyone else, type the name in the To field.", 0.7, 0.7, 0.7)
+    GameTooltip:Show()
+  end)
+  pick:SetScript("OnLeave", function() GameTooltip:Hide() end)
 
   local function Go()
     local n = tonumber(f.amount:GetText())
@@ -1045,7 +1107,7 @@ local function CreateMainFrame()
   charBtn:SetSize(130, 22)
   charBtn:SetPoint("LEFT", typeBtn, "RIGHT", 6, 0)
   charBtn:SetScript("OnClick", function(self)
-    local options = { { key = "all", label = "All characters" } }
+    local options = { { key = "all", label = "All" } }
     for _, c in ipairs(ns.SortedChars()) do
       table.insert(options, { key = c.key, label = ClassName(c) })
     end
@@ -1383,7 +1445,7 @@ local WELCOME_TEXT = table.concat({
   "|cffffd1003. Tabs|r",
   "|cffffffffAll items|r – everything summed across characters, with value.",
   "|cffffffffBy character|r – each mailbox; tick |cffffffffGroup|r for one row per item,",
-  "or pick one character with the |cffffffffAll characters|r button.",
+  "or pick one character with the |cffffffffChar|r button.",
   "|cffffffffLog|r – what you have sent and taken out.",
   "Use the search box or the |cffffffffType|r button (cloth, herbs, ...) to filter.",
   "Shift-click a row to link the item.",

@@ -2,13 +2,15 @@
 
 ## 1.2.0
 
-- By character tab: pick one character or All characters.
+- By character tab: pick one character or all (the "Char:" button).
 - Send to...: right-click Take on an item, choose an amount and a recipient. MailTally
   takes the items out, splits a stack if needed and mails exactly that many.
 - Resend: open a returned letter at the mailbox and click Resend to send everything
   back in a new letter with a fresh 30-day timer, instead of letting it be deleted.
   Also in the right-click menu of returned letters (By character, Group off).
 - The window is a bit wider to fit the new button.
+- Pick button in the Send dialog: your alts (with surname once seen on a letter),
+  recently mailed and friends. Any other name can be typed.
 
 ## 1.1.0
 

@@ -91,6 +91,16 @@ end
 local mailOpen = false
 local scanQueued = false
 
+-- The game gives addons only the first name of your own character, but mail
+-- shows the full name ("Bente Blå"). When one of your characters shows up as
+-- a sender, remember the full name so it can be used as a recipient.
+local function LearnFullName(sender)
+  local first = sender and sender:match("^(%S+)%s+%S")
+  if not first then return end
+  local c = MailTallyDB.chars[first .. "-" .. Realm()]
+  if c then c.fullName = sender end
+end
+
 local function ScanInbox()
   scanQueued = false
   if not mailOpen then return end
@@ -103,6 +113,7 @@ local function ScanInbox()
   for i = 1, num do
     local _, _, sender, subject, money, cod, daysLeft, itemCount, _, wasReturned =
       GetInboxHeaderInfo(i)
+    LearnFullName(sender)
     local m = {
       sender   = sender and Plain(sender) or "?",
       subject  = Plain(subject),
@@ -217,7 +228,7 @@ local function CommitSend()
   if not p then return end
   local me = ns.Me()
   local target, targetKey = ns.FindChar(p.to)
-  local toName = target and target.name or p.to
+  local toName = target and (target.fullName or target.name) or p.to
 
   for _, it in ipairs(p.items) do
     AddLog({ kind = "out", from = me.name, to = toName,

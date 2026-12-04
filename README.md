@@ -29,7 +29,8 @@ warned before mail is deleted.
   stacks can't be split, it picks the stacks that go over by as little as possible.
   COD mail is always skipped.
 - **Send to...** – right-click Take, choose an amount and a recipient (pre-filled
-  with the sender, or pick one of your alts). MailTally takes the items out, splits a
+  with the sender; type any name, or use **Pick** for your alts, people you mailed
+  recently and friends). MailTally takes the items out, splits a
   stack if needed and mails exactly that many, 12 attachments per letter.
 - **Resend returned mail** – a letter that was already returned is deleted when it
   expires. Open it at the mailbox and click **Resend**: everything goes back to the
