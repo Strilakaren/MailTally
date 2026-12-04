@@ -4,3 +4,7 @@ ignore:
   - media
   - .github
   - .gitignore
+
+manual-changelog:
+  filename: CHANGELOG.md
+  markup-type: markdown
