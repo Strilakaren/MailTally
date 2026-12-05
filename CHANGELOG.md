@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- The Type and Char: filters and the search box are reset when you log in or
+  switch character, instead of following you to the next character.
+
 ## 1.2.0
 
 - By character tab: pick one character or all (the "Char:" button).

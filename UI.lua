@@ -1598,6 +1598,12 @@ end
 ---------------------------------------------------------------------------
 function ns.InitUI()
   tab = MailTallyDB.ui.tab or "items"
+  -- Filters are per session: start each login (and character switch) with
+  -- no type filter, all characters and an empty search. MailTallyDB is
+  -- account-wide, so saved filters would otherwise follow you to the next alt.
+  MailTallyDB.ui.category = nil
+  MailTallyDB.ui.charFilter = nil
+  filter = ""
   CreateMinimapButton()
   CreateMailButton()
   HookTooltips()
