@@ -1152,6 +1152,7 @@ local function CreateMainFrame()
     filter = (self:GetText() or ""):lower()
     ns.Refresh()
   end)
+  f.search = search
 
   local sf = CreateFrame("ScrollFrame", nil, f, "UIPanelScrollFrameTemplate")
   sf:SetPoint("TOPLEFT", 12, -88)
@@ -1185,6 +1186,12 @@ local function CreateMainFrame()
     end
     ShowMenu(self, options, CurrentCharFilter() or "all", function(key)
       MailTallyDB.ui.charFilter = key ~= "all" and key or nil
+      -- A new character is a new lookup: drop the type filter and search
+      -- so the list is not hidden by filters chosen for the last one.
+      MailTallyDB.ui.category = nil
+      filter = ""
+      f.search:SetText("")
+      f.search:ClearFocus()
       f.scroll:SetVerticalScroll(0)
       ns.Refresh()
     end)

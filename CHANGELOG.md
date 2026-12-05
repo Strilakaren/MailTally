@@ -4,6 +4,8 @@
 
 - The Type and Char: filters and the search box are reset when you log in or
   switch character, instead of following you to the next character.
+- Picking a character with the Char: button clears the Type filter and the
+  search box, so the new character's mail is not hidden by old filters.
 
 ## 1.2.0
 
