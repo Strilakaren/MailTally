@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.2.1
 
 - The Type and Char: filters and the search box are reset when you log in or
   switch character, instead of following you to the next character.
