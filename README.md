@@ -20,6 +20,7 @@ warned before mail is deleted.
 - **Search and type filter** – filter by name, sender or character, and by type:
   cloth, leather & skins, metal & stone, herbs, cooking, elemental, enchanting,
   consumables, gear, recipes and more. Totals across all characters are shown on top.
+  Click in the search box and shift-click an item to search for it.
 - **Prices** – auction prices from [Auctionator](https://www.curseforge.com/wow/addons/auctionator)
   or TradeSkillMaster if installed, otherwise vendor prices.
 - **Take all / Collect gold** – at a mailbox, take every stack of one item, every item

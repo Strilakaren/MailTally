@@ -6,6 +6,7 @@
 ## SavedVariables: MailTallyDB
 ## OptionalDeps: Auctionator, TradeSkillMaster
 ## IconTexture: Interface\Icons\INV_Letter_15
+## X-Curse-Project-ID: 1875895
 
 Core.lua
 UI.lua

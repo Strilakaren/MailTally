@@ -1154,6 +1154,35 @@ local function CreateMainFrame()
   end)
   f.search = search
 
+  -- Shift-click an item (bags, chat link, ...) while the search box has focus
+  -- to search for it, like the Auction House search. The game's link code is
+  -- only hooked, never replaced, so linking in chat works as before.
+  local searchedAt
+  local function SearchLink(link)
+    if not (search:IsVisible() and search:HasFocus()) then return end
+    if type(link) ~= "string" or not link:find("|Hitem:") then return end
+    local name = (GetInfo and GetInfo(link)) or link:match("|h%[(.-)%]|h")
+    if not name then return end
+    searchedAt = GetTime()
+    if search:GetText() ~= name then search:SetText(name) end
+    search:SetCursorPosition(#name)
+  end
+  if ChatEdit_InsertLink then hooksecurefunc("ChatEdit_InsertLink", SearchLink) end
+  if ChatFrameUtil and ChatFrameUtil.InsertLink then
+    hooksecurefunc(ChatFrameUtil, "InsertLink", SearchLink)
+  end
+  if HandleModifiedItemClick then
+    hooksecurefunc("HandleModifiedItemClick", function(link)
+      if IsModifiedClick("CHATLINK") then SearchLink(link) end
+    end)
+  end
+  -- A shift-click on a bag stack also opens the split dialog in the same
+  -- click, right after the hooks above; close it again.
+  if StackSplitFrame then
+    StackSplitFrame:HookScript("OnShow", function(self)
+      if searchedAt == GetTime() then self:Hide() end
+    end)
+  end
   local sf = CreateFrame("ScrollFrame", nil, f, "UIPanelScrollFrameTemplate")
   sf:SetPoint("TOPLEFT", 12, -88)
   sf:SetPoint("BOTTOMRIGHT", -32, 30)
@@ -1527,6 +1556,7 @@ local WELCOME_TEXT = table.concat({
   "or pick one character with the |cffffffffChar|r button.",
   "|cffffffffLog|r – what you have sent and taken out.",
   "Use the search box or the |cffffffffType|r button (cloth, herbs, ...) to filter.",
+  "Click in the search box and shift-click an item in your bags to search for it.",
   "Shift-click a row to link the item.",
   " ",
   "|cffffd1004. Take all|r",

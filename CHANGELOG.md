@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Shift-click search: click in the search box, then shift-click an item (in your
+  bags, a chat link, ...) to search for it, like the Auction House search.
+
 ## 1.2.1
 
 - The Type and Char: filters and the search box are reset when you log in or
