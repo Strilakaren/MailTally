@@ -8,7 +8,7 @@ remembers the last state of every mailbox, so you can search your alts' mail fro
 anywhere, see what your stock is worth, collect items by type in one click, and get
 warned before mail is deleted.
 
-![Searching across characters: totals on top, then each character's mailbox](media/search-totals.png)
+![All items: everything in mail across characters, with estimated value](media/search-totals.png)
 
 ## Features
 
@@ -50,6 +50,8 @@ warned before mail is deleted.
 ![Sales tab with auction income](media/sales.png)
 
 ![By character tab with the Char: picker](media/char-filter.png)
+
+![Take an amount: type how many you need](media/take-amount.png)
 
 ![Send to... dialog with the Pick menu for recipients](media/send-dialog.png)
 

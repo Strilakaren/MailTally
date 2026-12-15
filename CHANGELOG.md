@@ -4,6 +4,10 @@
 
 - Shift-click search: click in the search box, then shift-click an item (in your
   bags, a chat link, ...) to search for it, like the Auction House search.
+- The MailTally and Collect gold buttons move next to an opened letter instead
+  of being hidden behind it. Resend is shown under them.
+- Fix: Resend did not appear when you switched to a returned letter while
+  another letter was open.
 
 ## 1.2.1
 

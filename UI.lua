@@ -1403,8 +1403,14 @@ local function CreateMailButton()
   if not MailFrame then return end
   local b = CreateFrame("Button", nil, MailFrame, "UIPanelButtonTemplate")
   b:SetSize(100, 22)
-  b:SetPoint("TOPLEFT", MailFrame, "TOPRIGHT", 4, -30)
   b:SetText("MailTally")
+  -- Next to the inbox, or next to an opened letter, which covers that spot.
+  local function PlaceButtons()
+    b:ClearAllPoints()
+    local open = OpenMailFrame and OpenMailFrame:IsShown()
+    b:SetPoint("TOPLEFT", open and OpenMailFrame or MailFrame, "TOPRIGHT", 4, -30)
+  end
+  PlaceButtons()
   b:SetScript("OnClick", ns.Toggle)
 
   goldButton = CreateFrame("Button", nil, MailFrame, "UIPanelButtonTemplate")
@@ -1431,9 +1437,9 @@ local function CreateMailButton()
   -- only offers Delete for those; this takes everything out and sends it
   -- back in a new letter, which starts a new 30-day timer.
   if OpenMailFrame then
-    local r = CreateFrame("Button", nil, OpenMailFrame, "UIPanelButtonTemplate")
+    local r = CreateFrame("Button", "MailTallyResendButton", OpenMailFrame, "UIPanelButtonTemplate")
     r:SetSize(100, 22)
-    r:SetPoint("TOPLEFT", OpenMailFrame, "TOPRIGHT", 4, -30)
+    r:SetPoint("TOP", goldButton, "BOTTOM", 0, -4)
     r:SetText("Resend")
     r:SetScript("OnClick", function()
       local id = InboxFrame and InboxFrame.openMailID
@@ -1451,8 +1457,16 @@ local function CreateMailButton()
     r:SetScript("OnLeave", function() GameTooltip:Hide() end)
     r:Hide()
     resendButton = r
-    OpenMailFrame:HookScript("OnShow", function() ns.UpdateBadge() end)
-    OpenMailFrame:HookScript("OnHide", function() r:Hide() end)
+    -- The game can switch letters without hiding the frame or calling the
+    -- hooked update function, so watch the open letter's id while shown
+    -- (a cheap compare each frame, only while a letter is open).
+    local lastId
+    OpenMailFrame:HookScript("OnShow", function() PlaceButtons(); lastId = nil end)
+    OpenMailFrame:HookScript("OnHide", function() PlaceButtons(); r:Hide(); lastId = nil end)
+    OpenMailFrame:HookScript("OnUpdate", function()
+      local id = InboxFrame and InboxFrame.openMailID
+      if id ~= lastId then lastId = id; ns.UpdateBadge() end
+    end)
     if OpenMail_Update then hooksecurefunc("OpenMail_Update", function() ns.UpdateBadge() end) end
   end
 end
