@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.2.3
 
 - Less chat spam: the expiry warning in chat now comes only on login, and only
   for mail that expires within 24 hours (no more hourly repeats). The window and
