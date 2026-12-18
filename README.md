@@ -37,8 +37,9 @@ warned before mail is deleted.
   other character in a new letter with a fresh 30-day timer.
 - **Expiry warnings** – split by what actually happens when mail expires:
   **red** = already returned once and will be **deleted**, **orange** = will be sent
-  back to the sender. Shown in the window, in chat on login, and as a badge on the
-  minimap button. Threshold is adjustable from 0 to 30 days.
+  back to the sender. Shown in the window and as a badge on the minimap button
+  (threshold adjustable from 0 to 30 days). On login, chat warns once about mail
+  that expires within 24 hours; untick **Chat** in the window to turn that off.
 - **Sales** – gold from auctions you sold, today / 7 days / 30 days, and which items
   earned the most.
 - **In transit** – mail sent to your own alts shows up on them right away.

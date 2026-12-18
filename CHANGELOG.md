@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- Less chat spam: the expiry warning in chat now comes only on login, and only
+  for mail that expires within 24 hours (no more hourly repeats). The window and
+  the minimap badge still follow the Warn slider; `/mtl warn` lists everything.
+- New **Chat** checkbox in the window to turn the chat warning off.
+- Tooltip on the **Group** checkbox.
+
 ## 1.2.2
 
 - Shift-click search: click in the search box, then shift-click an item (in your

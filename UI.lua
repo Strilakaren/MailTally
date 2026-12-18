@@ -1034,6 +1034,7 @@ function ns.Refresh()
   end
   frame.group:SetShown(tab == "chars")
   frame.group:SetChecked(not MailTallyDB.ui.ungrouped)
+  frame.chatWarn:SetChecked(MailTallyDB.ui.chatWarn ~= false)
   local cat = CurrentCategory()
   frame.typeBtn:SetText("Type: " .. (cat.key == "all" and cat.label or ("|cffffffff" .. cat.label .. "|r")))
   frame.warnSlider:SetValue(ns.WarnDays())
@@ -1142,11 +1143,42 @@ local function CreateMainFrame()
     MailTallyDB.ui.ungrouped = not self:GetChecked()
     ns.Refresh()
   end)
+  group:SetScript("OnEnter", function(self)
+    GameTooltip:SetOwner(self, "ANCHOR_BOTTOM")
+    GameTooltip:AddLine("Group")
+    GameTooltip:AddLine("Ticked: one row per item, with the total and how", 1, 1, 1)
+    GameTooltip:AddLine("many letters it is in.", 1, 1, 1)
+    GameTooltip:AddLine("Unticked: one row per stack in each letter.", 1, 1, 1)
+    GameTooltip:Show()
+  end)
+  group:SetScript("OnLeave", function() GameTooltip:Hide() end)
   f.group = group
+
+  -- "Chat" checkbox: turn the expiry warning in chat on login on or off.
+  -- The window and the minimap badge still follow the Warn slider.
+  local chat = CreateFrame("CheckButton", nil, f, "UICheckButtonTemplate")
+  chat:SetSize(24, 24)
+  local chatLabel = chat:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+  chatLabel:SetPoint("LEFT", chat, "RIGHT", 0, 1)
+  chatLabel:SetText("Chat")
+  chat:SetScript("OnClick", function(self)
+    MailTallyDB.ui.chatWarn = self:GetChecked() and true or false
+  end)
+  chat:SetScript("OnEnter", function(self)
+    GameTooltip:SetOwner(self, "ANCHOR_BOTTOM")
+    GameTooltip:AddLine("Chat warning")
+    GameTooltip:AddLine("On login, warn in chat about letters with items", 1, 1, 1)
+    GameTooltip:AddLine("or gold that expire within 24 hours.", 1, 1, 1)
+    GameTooltip:AddLine("/mtl warn lists everything within the Warn days.", 0.7, 0.7, 0.7)
+    GameTooltip:Show()
+  end)
+  chat:SetScript("OnLeave", function() GameTooltip:Hide() end)
+  f.chatWarn = chat
 
   local search = CreateFrame("EditBox", nil, f, "SearchBoxTemplate")
   search:SetSize(128, 20)
   search:SetPoint("TOPRIGHT", -14, -31)
+  chat:SetPoint("RIGHT", search, "LEFT", -40, 0)
   search:SetAutoFocus(false)
   search:HookScript("OnTextChanged", function(self)
     filter = (self:GetText() or ""):lower()
@@ -1292,8 +1324,8 @@ local function CreateMainFrame()
   slider:SetScript("OnEnter", function(self)
     GameTooltip:SetOwner(self, "ANCHOR_BOTTOM")
     GameTooltip:AddLine("Expiry warning")
-    GameTooltip:AddLine("Warn in this window and in chat when letters with", 1, 1, 1)
-    GameTooltip:AddLine("items or gold expire within this many days.", 1, 1, 1)
+    GameTooltip:AddLine("Warn in this window and on the minimap button when", 1, 1, 1)
+    GameTooltip:AddLine("letters with items or gold expire within this many days.", 1, 1, 1)
     GameTooltip:AddLine("Drag or use the mouse wheel. All the way left = off.", 0.7, 0.7, 0.7)
     GameTooltip:Show()
   end)
@@ -1525,20 +1557,28 @@ end
 local PREFIX = "|cffffd100MailTally:|r "
 
 ---------------------------------------------------------------------------
--- Expiry warning in chat (on login and then every hour)
+-- Expiry warning in chat
 ---------------------------------------------------------------------------
+-- On login: only letters that expire within 24 hours, and only if the chat
+-- warning is on (the "Chat" checkbox) and the Warn slider is not off.
+-- /mtl warn: everything within the Warn slider's days.
 local function CheckExpiring(always)
   local days = ns.WarnDays()
   if days <= 0 then
     if always then print(PREFIX .. "expiry warning is off. Turn it on with the Warn slider in the window") end
     return
   end
+  if not always then
+    if MailTallyDB.ui.chatWarn == false then return end
+    days = 1
+  end
   local soon = ns.ExpiringSoon(days)
   if #soon == 0 then
     if always then print(PREFIX .. "no letters with items expire within " .. days .. " days.") end
     return
   end
-  print(PREFIX .. "|cffff4040letters with items or gold expire within " .. days .. " days:|r")
+  local within = days == 1 and "24 hours" or (days .. " days")
+  print(PREFIX .. "|cffff4040letters with items or gold expire within " .. within .. ":|r")
   for _, s in ipairs(soon) do
     if s.del > 0 then
       print(string.format("  %s: |cffff4040%d DELETED|r, first in %s", ClassName(s.char), s.del, TimeLeft(s.firstDel)))
@@ -1591,8 +1631,10 @@ local WELCOME_TEXT = table.concat({
   "this month, and which items earned the most.",
   " ",
   "|cffffd1005. Expiry warning|r",
-  "You are warned in chat when letters with items expire within 3 days.",
-  "Change it with the |cffffffffWarn|r slider (0–30 days, far left = off).",
+  "The window and the minimap button warn about letters with items that",
+  "expire within 3 days. Change it with the |cffffffffWarn|r slider (0–30 days,",
+  "far left = off). On login you are also warned in chat about letters",
+  "that expire within 24 hours; untick |cffffffffChat|r to turn that off.",
   "|cffff4040Red|r = mail already returned once: it is DELETED on expiry.",
   "|cffff9060Orange|r = other mail: it goes back to the sender.",
   "A red X next to the days means that letter will be deleted.",
@@ -1662,11 +1704,9 @@ function ns.InitUI()
     if not MailTallyDB.ui.welcomed then ShowWelcome() end
     CheckExpiring(false)
   end)
+  -- Keep the minimap badge current as time passes (no chat message).
   if C_Timer.NewTicker then
-    C_Timer.NewTicker(3600, function()
-      CheckExpiring(false)
-      ns.UpdateBadge()
-    end)
+    C_Timer.NewTicker(3600, function() ns.UpdateBadge() end)
   end
   ns.UpdateBadge()
 end
