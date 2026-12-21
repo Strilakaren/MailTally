@@ -36,10 +36,10 @@ warned before mail is deleted.
   expires. Open it at the mailbox and click **Resend**: everything goes back to the
   other character in a new letter with a fresh 30-day timer.
 - **Expiry warnings** – split by what actually happens when mail expires:
-  **red** = already returned once and will be **deleted**, **orange** = will be sent
+  **red** = will be **deleted** (already returned once, or auction mail), **orange** = will be sent
   back to the sender. Shown in the window and as a badge on the minimap button
   (threshold adjustable from 0 to 30 days). On login, chat warns once about mail
-  that expires within 24 hours; untick **Chat** in the window to turn that off.
+  that will be deleted within 24 hours; untick **Chat** in the window to turn that off.
 - **Full mailbox notice** – the game only shows about 100 letters at a time. If a
   character has more, MailTally shows how many are not shown yet. Their contents
   are missing from the totals and expiry warnings until you make room.
@@ -104,7 +104,8 @@ a short guide.
   wait for `MAIL_SEND_SUCCESS` before the next letter. If the game ever blocks the
   addon from pressing Send, the attachments stay in the Send Mail form for you.
 - **Expiry rules.** Each letter's expiry is stored as an absolute time. Letters that
-  were already returned are flagged, because those are deleted instead of returned.
+  were already returned, or cannot be returned (`InboxItemCanDelete`), are flagged,
+  because those are deleted instead of returned.
 - **Item types** come from `GetItemInfoInstant` class/subclass IDs, so filtering works
   without the item cache.
 

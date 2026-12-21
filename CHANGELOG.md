@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.2.5
+
+- The Mailbox full tooltip says whose mailbox the numbers are for.
+- The chat warning on login is now only about mail that will be **deleted** within
+  24 hours. Mail that goes back to the sender is not lost; it still shows in the
+  window, on the minimap badge and with `/mtl warn`.
+- Fix: mail that cannot be returned, such as auction mail, was listed as going back
+  to the sender. It is now marked as deleted on expiry, after your next mailbox visit.
+
 ## 1.2.4
 
 - **Mailbox full** notice: when a character has more letters than the game shows

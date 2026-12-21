@@ -325,7 +325,7 @@ end
 
 -- Warning lines on top when letters with items/gold expire soon. Split in
 -- two, because what happens on expiry differs:
---   red    = mail that was already returned once: it is DELETED
+--   red    = already returned once, or cannot be returned: it is DELETED
 --   orange = other mail: it is sent BACK to the sender (nothing is lost)
 local function AddWarning(lines)
   local days = ns.WarnDays()
@@ -351,9 +351,9 @@ local function AddWarning(lines)
 
   if del > 0 then
     table.insert(delExtra, " ")
-    table.insert(delExtra, "These letters were already returned once.")
+    table.insert(delExtra, "They were already returned once, or cannot be returned (auction mail).")
     table.insert(delExtra, "Take the items out before they expire, or they are lost.")
-    table.insert(delExtra, "Or resend them for a new 30 days: open the letter at the")
+    table.insert(delExtra, "Returned letters can be resent for a new 30 days: open one at the")
     table.insert(delExtra, "mailbox and click Resend.")
     table.insert(lines, {
       icon = "Interface\\DialogFrame\\UI-Dialog-Icon-AlertNew",
@@ -385,8 +385,9 @@ local function AddFullMailbox(lines, only)
         right = string.format("|cffff8000%d letter(s) not shown|r", hidden),
         extra = {
           "|cffff8000Mailbox full|r",
-          string.format("The game shows %d of %d letters. The other %d wait until", c.mailCount or 0, c.mailTotal or 0, hidden),
-          "there is room, so more items may appear as you empty letters.",
+          string.format("%s's mailbox: the game shows %d of %d letters.", ClassName(c), c.mailCount or 0, c.mailTotal or 0),
+          string.format("The other %d wait until there is room, so more items may", hidden),
+          "appear as you empty letters.",
           " ",
           "MailTally cannot see what is in them: they are missing from the",
           "totals, and you get no expiry warning for them.",
@@ -454,7 +455,7 @@ local function CharRowsDetailed(c, sub)
         local a = { name = it.name, link = it.link, id = it.id, icon = it.icon, count = it.count or 1 }
         local row = ItemRow(a,
           tag .. (it.link or it.name) .. "  |cff909090" .. from .. "|r",
-          TimeLeft(m.expires, m.returned), extra)
+          TimeLeft(m.expires, ns.Deletes(m)), extra)
         if isMe and not m.pending then MarkTake(row, a) end
         if isMe and m.returned and not m.pending then row.resend = m end
         table.insert(sub, row)
@@ -464,7 +465,7 @@ local function CharRowsDetailed(c, sub)
       table.insert(sub, {
         icon = ICON_MONEY,
         text = tag .. "Gold  |cff909090" .. from .. "|r",
-        right = Money(m.money) .. "   " .. TimeLeft(m.expires, m.returned),
+        right = Money(m.money) .. "   " .. TimeLeft(m.expires, ns.Deletes(m)),
         takeGold = isMe and not m.pending,
         resend = (isMe and m.returned and not m.pending) and m or nil,
       })
@@ -484,7 +485,7 @@ local function CharRowsGrouped(c, sub)
         local a = agg[k]
         if not a then
           a = { name = it.name, link = it.link, id = it.id, icon = it.icon, count = 0,
-                letters = 0, expires = m.expires, expDeletes = m.returned,
+                letters = 0, expires = m.expires, expDeletes = ns.Deletes(m),
                 senders = {}, senderOrder = {} }
           agg[k] = a
           table.insert(order, a)
@@ -494,7 +495,7 @@ local function CharRowsGrouped(c, sub)
         -- Keep the earliest expiry and whether that letter gets deleted.
         if (m.expires or 0) < (a.expires or 0) then
           a.expires = m.expires
-          a.expDeletes = m.returned
+          a.expDeletes = ns.Deletes(m)
         end
         local s = m.sender or "?"
         if not a.senders[s] then a.senders[s] = 0; table.insert(a.senderOrder, s) end
@@ -1194,8 +1195,8 @@ local function CreateMainFrame()
   chat:SetScript("OnEnter", function(self)
     GameTooltip:SetOwner(self, "ANCHOR_BOTTOM")
     GameTooltip:AddLine("Chat warning")
-    GameTooltip:AddLine("On login, warn in chat about letters with items", 1, 1, 1)
-    GameTooltip:AddLine("or gold that expire within 24 hours.", 1, 1, 1)
+    GameTooltip:AddLine("On login, warn in chat about letters with items or", 1, 1, 1)
+    GameTooltip:AddLine("gold that will be DELETED within 24 hours.", 1, 1, 1)
     GameTooltip:AddLine("/mtl warn lists everything within the Warn days.", 0.7, 0.7, 0.7)
     GameTooltip:Show()
   end)
@@ -1586,7 +1587,8 @@ local PREFIX = "|cffffd100MailTally:|r "
 ---------------------------------------------------------------------------
 -- Expiry warning in chat
 ---------------------------------------------------------------------------
--- On login: only letters that expire within 24 hours, and only if the chat
+-- On login: only letters that will be DELETED within 24 hours (mail that goes
+-- back to the sender is not lost, so it does not nag), and only if the chat
 -- warning is on (the "Chat" checkbox) and the Warn slider is not off.
 -- /mtl warn: everything within the Warn slider's days.
 local function CheckExpiring(always)
@@ -1599,19 +1601,26 @@ local function CheckExpiring(always)
     if MailTallyDB.ui.chatWarn == false then return end
     days = 1
   end
-  local soon = ns.ExpiringSoon(days)
+  local soon = {}
+  for _, s in ipairs(ns.ExpiringSoon(days)) do
+    if always or s.del > 0 then table.insert(soon, s) end
+  end
   if #soon == 0 then
     if always then print(PREFIX .. "no letters with items expire within " .. days .. " days.") end
     return
   end
   local within = days == 1 and "24 hours" or (days .. " days")
-  print(PREFIX .. "|cffff4040letters with items or gold expire within " .. within .. ":|r")
+  -- Red only if something will be deleted; returned mail is not lost.
+  local anyDel = false
+  for _, s in ipairs(soon) do if s.del > 0 then anyDel = true end end
+  print(PREFIX .. (anyDel and "|cffff4040" or "|cffff9060")
+    .. "letters with items or gold expiring within " .. within .. ":|r")
   for _, s in ipairs(soon) do
     if s.del > 0 then
-      print(string.format("  %s: |cffff4040%d DELETED|r, first in %s", ClassName(s.char), s.del, TimeLeft(s.firstDel)))
+      print(string.format("  %s: |cffff4040%d will be DELETED|r, first in %s", ClassName(s.char), s.del, TimeLeft(s.firstDel)))
     end
-    if s.ret > 0 then
-      print(string.format("  %s: |cffff9060%d returned to sender|r, first in %s", ClassName(s.char), s.ret, TimeLeft(s.firstRet)))
+    if always and s.ret > 0 then
+      print(string.format("  %s: |cffff9060%d will be returned|r, first in %s", ClassName(s.char), s.ret, TimeLeft(s.firstRet)))
     end
   end
 end
@@ -1661,8 +1670,8 @@ local WELCOME_TEXT = table.concat({
   "The window and the minimap button warn about letters with items that",
   "expire within 3 days. Change it with the |cffffffffWarn|r slider (0–30 days,",
   "far left = off). On login you are also warned in chat about letters",
-  "that expire within 24 hours; untick |cffffffffChat|r to turn that off.",
-  "|cffff4040Red|r = mail already returned once: it is DELETED on expiry.",
+  "that will be deleted within 24 hours; untick |cffffffffChat|r to turn it off.",
+  "|cffff4040Red|r = already returned once, or auction mail: DELETED on expiry.",
   "|cffff9060Orange|r = other mail: it goes back to the sender.",
   "A red X next to the days means that letter will be deleted.",
   " ",

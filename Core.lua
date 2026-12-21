@@ -121,6 +121,9 @@ local function ScanInbox()
       cod      = cod or 0,
       expires  = now + math.floor((daysLeft or 0) * DAY),
       returned = wasReturned and true or nil,
+      -- The game's own test for "deleted on expiry": already returned, or
+      -- cannot be returned at all (e.g. mail from the auction house).
+      deletes  = (wasReturned or (InboxItemCanDelete and InboxItemCanDelete(i))) and true or nil,
       items    = {},
     }
     if itemCount and itemCount > 0 then
@@ -790,9 +793,13 @@ end
 ---------------------------------------------------------------------------
 -- Letters with items or gold that expire soon
 ---------------------------------------------------------------------------
+-- Is the letter deleted on expiry (rather than sent back)? Letters recorded
+-- before 1.2.5 only have the returned flag until the mailbox is opened again.
+function ns.Deletes(m) return m.deletes or m.returned end
+
 -- Returns one entry per character with letters expiring within `days`:
 --   { char, count, first,          -- all expiring letters, earliest expiry
---     del, firstDel,               -- already-returned letters: DELETED on expiry
+--     del, firstDel,               -- letters that are DELETED on expiry
 --     ret, firstRet }              -- other letters: sent BACK to the sender
 function ns.ExpiringSoon(days)
   local limit = time() + days * DAY
@@ -804,7 +811,7 @@ function ns.ExpiringSoon(days)
       if valuable and m.expires and m.expires <= limit then
         e.count = e.count + 1
         if not e.first or m.expires < e.first then e.first = m.expires end
-        if m.returned then
+        if ns.Deletes(m) then
           e.del = e.del + 1
           if not e.firstDel or m.expires < e.firstDel then e.firstDel = m.expires end
         else
