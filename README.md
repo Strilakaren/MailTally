@@ -40,6 +40,9 @@ warned before mail is deleted.
   back to the sender. Shown in the window and as a badge on the minimap button
   (threshold adjustable from 0 to 30 days). On login, chat warns once about mail
   that expires within 24 hours; untick **Chat** in the window to turn that off.
+- **Full mailbox notice** – the game only shows about 100 letters at a time. If a
+  character has more, MailTally shows how many are not shown yet. Their contents
+  are missing from the totals and expiry warnings until you make room.
 - **Sales** – gold from auctions you sold, today / 7 days / 30 days, and which items
   earned the most.
 - **In transit** – mail sent to your own alts shows up on them right away.
@@ -112,7 +115,7 @@ a short guide.
 - Text written by other players (sender names, subjects) is shown as plain text, so a
   letter cannot inject colors, links or icons into the window.
 - COD mail is never opened automatically, so nobody can make the addon pay for mail.
-- The log is capped, and the game only lists 50 letters at a time, so mail spam
+- The log is capped, and the game only lists about 100 letters at a time, so mail spam
   cannot grow the data without bound.
 
 ## Project structure

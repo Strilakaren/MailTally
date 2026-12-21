@@ -372,6 +372,30 @@ local function AddWarning(lines)
   end
 end
 
+-- One line per character whose mailbox holds more letters than the game shows.
+-- Also shown while searching, since the totals are incomplete then too.
+-- only: character key to limit it to (nil = all characters).
+local function AddFullMailbox(lines, only)
+  for _, c in ipairs(ns.SortedChars()) do
+    local hidden = ns.HiddenLetters(c)
+    if hidden > 0 and (not only or c.key == only) then
+      table.insert(lines, {
+        icon = "Interface\\DialogFrame\\UI-Dialog-Icon-AlertNew",
+        text = "|cffff8000Mailbox full:|r " .. ClassName(c),
+        right = string.format("|cffff8000%d letter(s) not shown|r", hidden),
+        extra = {
+          "|cffff8000Mailbox full|r",
+          string.format("The game shows %d of %d letters. The other %d wait until", c.mailCount or 0, c.mailTotal or 0, hidden),
+          "there is room, so more items may appear as you empty letters.",
+          " ",
+          "MailTally cannot see what is in them: they are missing from the",
+          "totals, and you get no expiry warning for them.",
+        },
+      })
+    end
+  end
+end
+
 local function BuildItems(lines)
   local me = ns.MyKey()
   local order, gold = Aggregate()
@@ -393,6 +417,7 @@ local function BuildItems(lines)
   end
 
   AddWarning(lines)
+  AddFullMailbox(lines)
   if gold > 0 and filter == "" then
     table.insert(lines, { icon = ICON_MONEY, text = "Gold in mail (all characters)", right = Money(gold),
                           takeGold = true })
@@ -505,6 +530,7 @@ end
 
 local function BuildChars(lines)
   AddWarning(lines)
+  AddFullMailbox(lines, CurrentCharFilter())
   -- While searching or filtering by type: totals across all characters on top
   -- (not when only one character is shown).
   if (filter ~= "" or not ShowGold()) and not CurrentCharFilter() then
@@ -531,8 +557,9 @@ local function BuildChars(lines)
         local info
         if c.lastScan then
           info = (c.mailCount or 0) .. " letters · checked " .. Ago(c.lastScan)
-          if (c.mailTotal or 0) > (c.mailCount or 0) then
-            info = info .. " |cffff8000(" .. c.mailTotal .. " total)|r"
+          local hidden = ns.HiddenLetters(c)
+          if hidden > 0 then
+            info = "|cffff8000Full: " .. hidden .. " not shown|r · " .. info
           end
         else
           info = "|cffff6060not checked yet|r"

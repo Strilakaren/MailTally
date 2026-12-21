@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.2.4
+
+- **Mailbox full** notice: when a character has more letters than the game shows
+  at once, the window says how many are not shown yet. The message after Take and
+  Collect gold mentions it too, since more items may appear as you make room.
+
 ## 1.2.3
 
 - Less chat spam: the expiry warning in chat now comes only on login, and only

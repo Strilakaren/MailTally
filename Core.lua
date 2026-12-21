@@ -308,14 +308,19 @@ local function TakeStep()
   local i, j = FindNext(take)
   if not i then
     if take.quiet then return StopTake() end
+    -- Full mailbox: explain why more of the same may turn up afterwards.
+    local num, total = GetInboxNumItems()
+    local hidden = (total or num) - num
+    local more = hidden > 0 and string.format(
+      " |cffff8000Mailbox full: %d more letter(s) not shown yet, so more may appear.|r", hidden) or ""
     if take.amount then
       return StopTake(string.format("took %d of %s (asked for %d).",
-        take.amount.got, take.label, take.amount.target))
+        take.amount.got, take.label, take.amount.target) .. more)
     end
     if take.match then
-      return StopTake(string.format("took %d stack(s) of %s.", take.taken, take.label))
+      return StopTake(string.format("took %d stack(s) of %s.", take.taken, take.label) .. more)
     end
-    return StopTake(string.format("collected gold from %d letter(s).", take.taken))
+    return StopTake(string.format("collected gold from %d letter(s).", take.taken) .. more)
   end
   if j and FreeBagSlots() == 0 then return StopTake("stopped – your bags are full.") end
   take.waiting = true
@@ -811,6 +816,13 @@ function ns.ExpiringSoon(days)
     if e.count > 0 then table.insert(out, e) end
   end
   return out
+end
+
+-- The game only lists about 100 letters at a time; the rest wait on the server
+-- until there is room. Addons can see how many there are, but not what is in
+-- them. Returns that number as of the character's last mailbox visit.
+function ns.HiddenLetters(c)
+  return math.max(0, (c.mailTotal or 0) - (c.mailCount or 0))
 end
 
 -- Days ahead to warn about; 0 turns the warning off.

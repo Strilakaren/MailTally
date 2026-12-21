@@ -2,7 +2,7 @@
 ## Title: MailTally
 ## Notes: Overview of mail and items in the mailbox across all your characters.
 ## Author: Strilakaren
-## Version: 1.2.3
+## Version: 1.2.4
 ## SavedVariables: MailTallyDB
 ## OptionalDeps: Auctionator, TradeSkillMaster
 ## IconTexture: Interface\Icons\INV_Letter_15
